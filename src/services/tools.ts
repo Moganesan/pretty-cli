@@ -1,10 +1,12 @@
-import fs from 'fs-extra';
-import path from 'path';
+import { readFile, writeFile, stat, readdir, mkdir, rename } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { glob } from 'glob';
+import path from 'path';
 import { exec } from 'child_process';
 import { promisify } from 'util';
-import { Tool, ToolResult, FileVersion } from '../types/index.js';
+import { Tool, ToolResult } from '../types/index.js';
 import { DatabaseService } from './database.js';
+import { ErrorUtils } from '../utils/errors.js';
 
 const execAsync = promisify(exec);
 
@@ -56,6 +58,29 @@ export class ToolsService {
           required: ['path', 'content', 'sessionId'],
         },
         execute: this.writeFile.bind(this),
+      },
+      {
+        name: 'move_file',
+        description: 'Move a file from one location to another',
+        parameters: {
+          type: 'object',
+          properties: {
+            source: {
+              type: 'string',
+              description: 'Source file path',
+            },
+            destination: {
+              type: 'string',
+              description: 'Destination file path',
+            },
+            sessionId: {
+              type: 'string',
+              description: 'Session ID for tracking changes',
+            },
+          },
+          required: ['source', 'destination', 'sessionId'],
+        },
+        execute: this.moveFile.bind(this),
       },
       {
         name: 'list_files',
@@ -121,7 +146,7 @@ export class ToolsService {
     try {
       const filePath = path.resolve(this.workingDir, params.path);
       
-      if (!await fs.pathExists(filePath)) {
+      if (!existsSync(filePath)) {
         return {
           toolCallId: '',
           content: `File not found: ${params.path}`,
@@ -129,7 +154,7 @@ export class ToolsService {
         };
       }
 
-      const stats = await fs.stat(filePath);
+      const stats = await stat(filePath);
       if (!stats.isFile()) {
         return {
           toolCallId: '',
@@ -138,13 +163,22 @@ export class ToolsService {
         };
       }
 
-      const content = await fs.readFile(filePath, 'utf-8');
+      const content = await readFile(filePath, 'utf-8');
       return {
         toolCallId: '',
         content: `File: ${params.path}\n\n${content}`,
         isError: false,
       };
     } catch (error) {
+      try {
+        ErrorUtils.handleFileSystemError(error, params.path);
+      } catch (domError: any) {
+        return {
+          toolCallId: '',
+          content: `Error reading file: ${domError.message}`,
+          isError: true,
+        };
+      }
       return {
         toolCallId: '',
         content: `Error reading file: ${error}`,
@@ -159,16 +193,16 @@ export class ToolsService {
       const dir = path.dirname(filePath);
       
       // Ensure directory exists
-      await fs.ensureDir(dir);
+      await mkdir(dir, { recursive: true });
 
       // Read existing content if file exists
       let existingContent = '';
-      if (await fs.pathExists(filePath)) {
-        existingContent = await fs.readFile(filePath, 'utf-8');
+      if (existsSync(filePath)) {
+        existingContent = await readFile(filePath, 'utf-8');
       }
 
       // Write new content
-      await fs.writeFile(filePath, params.content, 'utf-8');
+      await writeFile(filePath, params.content, 'utf-8');
 
       // Track file version
       if (existingContent !== params.content) {
@@ -186,9 +220,73 @@ export class ToolsService {
         isError: false,
       };
     } catch (error) {
+      try {
+        ErrorUtils.handleFileSystemError(error, params.path);
+      } catch (domError: any) {
+        return {
+          toolCallId: '',
+          content: `Error writing file: ${domError.message}`,
+          isError: true,
+        };
+      }
       return {
         toolCallId: '',
         content: `Error writing file: ${error}`,
+        isError: true,
+      };
+    }
+  }
+
+  private async moveFile(params: { source: string; destination: string; sessionId: string }): Promise<ToolResult> {
+    try {
+      const sourcePath = path.resolve(this.workingDir, params.source);
+      const destPath = path.resolve(this.workingDir, params.destination);
+      
+      // Check if source file exists
+      if (!existsSync(sourcePath)) {
+        return {
+          toolCallId: '',
+          content: `Source file not found: ${params.source}`,
+          isError: true,
+        };
+      }
+
+      // Ensure destination directory exists
+      const destDir = path.dirname(destPath);
+      await mkdir(destDir, { recursive: true });
+
+      // Read source file content for tracking
+      const sourceContent = await readFile(sourcePath, 'utf-8');
+
+      // Move the file using native fs.rename
+      await rename(sourcePath, destPath);
+
+      // Track file version
+      await this.db.createFileVersion({
+        sessionId: params.sessionId,
+        path: params.destination,
+        content: sourceContent,
+        version: 0, // Will be incremented by database
+      });
+
+      return {
+        toolCallId: '',
+        content: `File moved successfully from ${params.source} to ${params.destination}`,
+        isError: false,
+      };
+    } catch (error) {
+      try {
+        ErrorUtils.handleFileSystemError(error, params.source);
+      } catch (domError: any) {
+        return {
+          toolCallId: '',
+          content: `Error moving file: ${domError.message}`,
+          isError: true,
+        };
+      }
+      return {
+        toolCallId: '',
+        content: `Error moving file: ${error}`,
         isError: true,
       };
     }
@@ -198,7 +296,7 @@ export class ToolsService {
     try {
       const dirPath = path.resolve(this.workingDir, params.path);
       
-      if (!await fs.pathExists(dirPath)) {
+      if (!existsSync(dirPath)) {
         return {
           toolCallId: '',
           content: `Directory not found: ${params.path}`,
@@ -206,7 +304,7 @@ export class ToolsService {
         };
       }
 
-      const stats = await fs.stat(dirPath);
+      const stats = await stat(dirPath);
       if (!stats.isDirectory()) {
         return {
           toolCallId: '',
@@ -220,7 +318,7 @@ export class ToolsService {
         const pattern = path.join(dirPath, params.pattern);
         files = await glob(pattern, { nodir: true });
       } else {
-        files = await fs.readdir(dirPath);
+        files = await readdir(dirPath);
         files = files.filter(file => !file.startsWith('.'));
       }
 
@@ -236,6 +334,15 @@ export class ToolsService {
         isError: false,
       };
     } catch (error) {
+      try {
+        ErrorUtils.handleFileSystemError(error, params.path);
+      } catch (domError: any ) {
+        return {
+          toolCallId: '',
+          content: `Error listing files: ${domError.message}`,
+          isError: true,
+        };
+      }
       return {
         toolCallId: '',
         content: `Error listing files: ${error}`,
@@ -300,11 +407,11 @@ export class ToolsService {
       try {
         const fullPath = path.resolve(this.workingDir, contextPath);
         
-        if (await fs.pathExists(fullPath)) {
-          const stats = await fs.stat(fullPath);
+        if (existsSync(fullPath)) {
+          const stats = await stat(fullPath);
           
           if (stats.isFile()) {
-            const content = await fs.readFile(fullPath, 'utf-8');
+            const content = await readFile(fullPath, 'utf-8');
             const type = this.getFileType(contextPath);
             contextFiles.push({ path: contextPath, content, type });
           } else if (stats.isDirectory()) {
@@ -312,7 +419,7 @@ export class ToolsService {
             const files = await glob(path.join(fullPath, '**/*'), { nodir: true });
             for (const file of files) {
               const relativePath = path.relative(this.workingDir, file);
-              const content = await fs.readFile(file, 'utf-8');
+              const content = await readFile(file, 'utf-8');
               const type = this.getFileType(relativePath);
               contextFiles.push({ path: relativePath, content, type });
             }
@@ -340,4 +447,4 @@ export class ToolsService {
 
     return 'code';
   }
-} 
+}

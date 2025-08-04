@@ -2,7 +2,7 @@ import Database from 'sqlite3';
 import { Session, Message, FileVersion, TokenUsage } from '../types/index.js';
 import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
-import fs from 'fs-extra';
+import { mkdir } from 'node:fs/promises';
 
 export class DatabaseService {
   private db!: Database.Database;
@@ -14,8 +14,12 @@ export class DatabaseService {
     this.initDatabase();
   }
 
-  private ensureDataDirectory(dataDirectory: string): void {
-    fs.ensureDirSync(dataDirectory);
+  private async ensureDataDirectory(dataDirectory: string): Promise<void> {
+    try {
+      await mkdir(dataDirectory, { recursive: true });
+    } catch {
+      // Directory already exists or cannot be created
+    }
   }
 
   private initDatabase(): void {

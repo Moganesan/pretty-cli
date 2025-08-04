@@ -2,12 +2,14 @@
 
 import { Command } from 'commander';
 import chalk from 'chalk';
-import inquirer from 'inquirer';
+import prompts from 'prompts';
 import ora from 'ora';
 import { DatabaseService } from './services/database.js';
 import { AIService } from './services/ai.js';
 import { ToolsService } from './services/tools.js';
 import { ConfigService } from './config/index.js';
+import { ProgressUtils } from './utils/progress.js';
+import { logger } from './utils/logger.js';
 import { Session, Message, TokenUsage } from './types/index.js';
 import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
@@ -30,9 +32,16 @@ class PrettyCLI {
       this.db
     );
     this.tools = new ToolsService(this.db, process.cwd());
+
+    // Set up logging
+    if (this.config.isDebug()) {
+      logger.info('Debug mode enabled');
+    }
   }
 
   async init(): Promise<void> {
+    logger.info('Initializing Pretty CLI...');
+
     const program = new Command();
 
     program
@@ -86,6 +95,7 @@ class PrettyCLI {
 
     // Check API key
     if (!this.config.getApiKey()) {
+      logger.error('No API key found. Please run "pretty config" to set up your API key.');
       console.log(chalk.red('❌ No API key found. Please run "pretty config" to set up your API key.'));
       return;
     }
@@ -94,9 +104,11 @@ class PrettyCLI {
     if (sessionId) {
       this.currentSession = await this.db.getSession(sessionId);
       if (!this.currentSession) {
+        logger.error(`Session ${sessionId} not found.`);
         console.log(chalk.red(`❌ Session ${sessionId} not found.`));
         return;
       }
+      logger.info(`Session resumed: ${this.currentSession.title}`);
       console.log(chalk.green(`📝 Resuming session: ${this.currentSession.title}`));
     } else {
       this.currentSession = await this.db.createSession({
@@ -106,20 +118,23 @@ class PrettyCLI {
         completionTokens: 0,
         cost: 0,
       });
+      logger.info(`New session created: ${this.currentSession.id}`);
       console.log(chalk.green(`📝 New session created: ${this.currentSession.id}`));
     }
 
     // Interactive chat loop
     while (true) {
       try {
-        const { message } = await inquirer.prompt([
-          {
-            type: 'input',
-            name: 'message',
-            message: chalk.cyan('You:'),
-            prefix: '',
-          },
-        ]);
+        const response = await prompts({
+          type: 'text',
+          name: 'message',
+          message: chalk.cyan('You:'),
+          initial: '',
+        });
+
+        if (!response.message) continue;
+
+        const message = response.message;
 
         if (message.toLowerCase() === 'quit' || message.toLowerCase() === 'exit') {
           break;
@@ -137,15 +152,18 @@ class PrettyCLI {
 
         await this.processMessage(message);
       } catch (error) {
+        logger.error(`Chat error: ${error}`);
         console.error(chalk.red('Error:'), error);
       }
     }
 
+    logger.info('Chat session ended');
     console.log(chalk.blue('👋 Goodbye!'));
   }
 
   private async runCommand(prompt: string, sessionId?: string): Promise<void> {
     if (!this.config.getApiKey()) {
+      logger.error('No API key found. Please run "pretty config" to set up your API key.');
       console.log(chalk.red('❌ No API key found. Please run "pretty config" to set up your API key.'));
       return;
     }
@@ -161,21 +179,24 @@ class PrettyCLI {
         });
 
     if (!session) {
+      logger.error(`Session ${sessionId} not found.`);
       console.log(chalk.red(`❌ Session ${sessionId} not found.`));
       return;
     }
 
+    logger.info(`Single command session: ${session.id}`);
     await this.processMessage(prompt, session);
   }
 
   private async processMessage(message: string, session?: Session): Promise<void> {
     const targetSession = session || this.currentSession;
     if (!targetSession) {
+      logger.error('No active session.');
       console.log(chalk.red('❌ No active session.'));
       return;
     }
 
-    const spinner = ora('🤔 Thinking...').start();
+    logger.info(`Processing message for session: ${targetSession.id}`);
 
     try {
       // Save user message
@@ -185,14 +206,37 @@ class PrettyCLI {
         content: message,
       });
 
-      // Get context files
-      const contextFiles = await this.tools.getContextFiles(this.config.getContextPaths());
+      logger.info(`Created user message for session: ${targetSession.id}`);
 
-      // Generate AI response
-      const { content, usage } = await this.ai.generateResponse(
-        targetSession.id,
-        message,
-        contextFiles
+      // Get context files with progress
+      const contextFiles = await ProgressUtils.withSpinner(
+        'Loading context files...',
+        async () => this.tools.getContextFiles(this.config.getContextPaths()),
+        'Context files loaded'
+      );
+
+      logger.info(`Loaded ${contextFiles.length} context files`);
+
+      // Generate AI response with progress
+      const { content, usage } = await ProgressUtils.withAIProgress(
+        async (updateProgress) => {
+          updateProgress(25, 'Analyzing request...');
+          
+          // Get conversation history
+          const messages = await this.db.getMessages(targetSession.id);
+          updateProgress(50, 'Processing conversation history...');
+          
+          // Generate response
+          const result = await this.ai.generateResponse(
+            targetSession.id,
+            message,
+            contextFiles
+          );
+          
+          updateProgress(100, 'Response generated');
+          return result;
+        },
+        'AI processing'
       );
 
       // Save AI response
@@ -204,6 +248,8 @@ class PrettyCLI {
         provider: 'anthropic',
       });
 
+      logger.info(`Created AI message for session: ${targetSession.id}`);
+
       // Update session
       targetSession.messageCount += 2;
       targetSession.promptTokens += usage.inputTokens;
@@ -211,33 +257,39 @@ class PrettyCLI {
       targetSession.cost += this.calculateCost(usage);
       await this.db.updateSession(targetSession);
 
+      logger.info(`Updated session: ${targetSession.id} with ${usage.inputTokens + usage.outputTokens} tokens`);
+
       // Generate title if this is the first message
       if (targetSession.messageCount === 2) {
         const title = await this.ai.generateTitle(targetSession.id, message);
         targetSession.title = title;
         await this.db.updateSession(targetSession);
+        logger.info(`Generated title for session: ${targetSession.id}`);
       }
 
-      spinner.succeed('✅ Done!');
+      logger.info(`Token usage: ${usage.inputTokens} input, ${usage.outputTokens} output`);
 
       console.log(chalk.green('\n🤖 Assistant:'));
       console.log(content);
       console.log(chalk.gray(`\n📊 Tokens: ${usage.inputTokens} input, ${usage.outputTokens} output`));
 
     } catch (error) {
-      spinner.fail('❌ Error');
+      logger.error(`Message processing error: ${error}`);
       console.error(chalk.red('Error:'), error);
     }
   }
 
   private async listSessions(): Promise<void> {
+    logger.info('Listing sessions...');
     const sessions = await this.db.listSessions();
     
     if (sessions.length === 0) {
+      logger.warn('No sessions found.');
       console.log(chalk.yellow('No sessions found.'));
       return;
     }
 
+    logger.info(`Found ${sessions.length} sessions`);
     console.log(chalk.blue('\n📋 Sessions:\n'));
     sessions.forEach(session => {
       const date = new Date(session.updatedAt).toLocaleDateString();
@@ -251,26 +303,27 @@ class PrettyCLI {
   }
 
   private async configure(): Promise<void> {
+    logger.info('Opening configuration...');
     console.log(chalk.blue('⚙️  Pretty CLI Configuration\n'));
 
-    const { action } = await inquirer.prompt([
-      {
-        type: 'list',
-        name: 'action',
-        message: 'What would you like to configure?',
-        choices: [
-          'Set API Key',
-          'Set Model',
-          'Set Max Tokens',
-          'Add Context Path',
-          'Remove Context Path',
-          'Show Current Config',
-          'Back',
-        ],
-      },
-    ]);
+    const response = await prompts({
+      type: 'select',
+      name: 'action',
+      message: 'What would you like to configure?',
+      choices: [
+        { title: 'Set API Key', value: 'Set API Key' },
+        { title: 'Set Model', value: 'Set Model' },
+        { title: 'Set Max Tokens', value: 'Set Max Tokens' },
+        { title: 'Add Context Path', value: 'Add Context Path' },
+        { title: 'Remove Context Path', value: 'Remove Context Path' },
+        { title: 'Show Current Config', value: 'Show Current Config' },
+        { title: 'Back', value: 'Back' },
+      ],
+    });
 
-    switch (action) {
+    if (!response.action) return;
+
+    switch (response.action) {
       case 'Set API Key':
         await this.setApiKey();
         break;
@@ -293,83 +346,91 @@ class PrettyCLI {
   }
 
   private async setApiKey(): Promise<void> {
-    const { apiKey } = await inquirer.prompt([
-      {
-        type: 'password',
-        name: 'apiKey',
-        message: 'Enter your Anthropic API key:',
-        validate: (input) => input.length > 0 ? true : 'API key is required',
-      },
-    ]);
+    const response = await prompts({
+      type: 'password',
+      name: 'apiKey',
+      message: 'Enter your Anthropic API key:',
+      validate: (value:any) => value.length > 0 ? true : 'API key is required',
+    });
 
-    await this.config.setApiKey(apiKey);
+    if (!response.apiKey) return;
+
+    await this.config.setApiKey(response.apiKey);
+    logger.success('API key saved!');
     console.log(chalk.green('✅ API key saved!'));
   }
 
   private async setModel(): Promise<void> {
-    const { model } = await inquirer.prompt([
-      {
-        type: 'list',
-        name: 'model',
-        message: 'Select a model:',
-        choices: [
-          'claude-3-sonnet-20240229',
-          'claude-3-haiku-20240307',
-          'claude-3-opus-20240229',
-        ],
-        default: this.config.getModel(),
-      },
-    ]);
+    const response = await prompts({
+      type: 'select',
+      name: 'model',
+      message: 'Select a model:',
+      choices: [
+        { title: 'Claude 3 Sonnet', value: 'claude-3-sonnet-20240229' },
+        { title: 'Claude 3 Haiku', value: 'claude-3-haiku-20240307' },
+        { title: 'Claude 3 Opus', value: 'claude-3-opus-20240229' },
+      ],
+      initial: this.config.getModel() === 'claude-3-sonnet-20240229' ? 0 : 
+               this.config.getModel() === 'claude-3-haiku-20240307' ? 1 : 2,
+    });
 
-    await this.config.setModel(model);
+    if (!response.model) return;
+
+    await this.config.setModel(response.model);
+    logger.success('Model updated!');
     console.log(chalk.green('✅ Model updated!'));
   }
 
   private async setMaxTokens(): Promise<void> {
-    const { maxTokens } = await inquirer.prompt([
-      {
-        type: 'number',
-        name: 'maxTokens',
-        message: 'Enter max tokens (1000-100000):',
-        default: this.config.getMaxTokens(),
-        validate: (input) => input >= 1000 && input <= 100000 ? true : 'Must be between 1000 and 100000',
-      },
-    ]);
+    const response = await prompts({
+      type: 'number',
+      name: 'maxTokens',
+      message: 'Enter max tokens (1000-100000):',
+      initial: this.config.getMaxTokens(),
+      validate: (value:any) => value >= 1000 && value <= 100000 ? true : 'Must be between 1000 and 100000',
+    });
 
-    await this.config.setMaxTokens(maxTokens);
+    if (!response.maxTokens) return;
+
+    await this.config.setMaxTokens(response.maxTokens);
+    logger.success('Max tokens updated!');
     console.log(chalk.green('✅ Max tokens updated!'));
   }
 
   private async addContextPath(): Promise<void> {
-    const { path } = await inquirer.prompt([
-      {
-        type: 'input',
-        name: 'path',
-        message: 'Enter context path (e.g., src/**/*.ts):',
-      },
-    ]);
+    const response = await prompts({
+      type: 'text',
+      name: 'path',
+      message: 'Enter context path (e.g., src/**/*.ts):',
+      initial: '',
+    });
 
-    await this.config.addContextPath(path);
+    if (!response.path) return;
+
+    await this.config.addContextPath(response.path);
+    logger.success('Context path added!');
     console.log(chalk.green('✅ Context path added!'));
   }
 
   private async removeContextPath(): Promise<void> {
     const paths = this.config.getContextPaths();
-    const { path } = await inquirer.prompt([
-      {
-        type: 'list',
-        name: 'path',
-        message: 'Select path to remove:',
-        choices: paths,
-      },
-    ]);
+    const response = await prompts({
+      type: 'select',
+      name: 'path',
+      message: 'Select path to remove:',
+      choices: paths.map(path => ({ title: path, value: path })),
+    });
 
-    await this.config.removeContextPath(path);
+    if (!response.path) return;
+
+    await this.config.removeContextPath(response.path);
+    logger.success('Context path removed!');
     console.log(chalk.green('✅ Context path removed!'));
   }
 
   private showConfig(): void {
     const config = this.config.getConfig();
+    logger.info('Current configuration:', config);
     console.log(chalk.blue('\n📋 Current Configuration:\n'));
     console.log(`API Key: ${config.apiKey ? '✅ Set' : '❌ Not set'}`);
     console.log(`Model: ${config.model}`);
@@ -379,16 +440,20 @@ class PrettyCLI {
   }
 
   private async showUsage(): Promise<void> {
+    logger.info('Showing usage statistics...');
     const totalUsage = await this.db.getTotalUsage();
     console.log(chalk.blue('\n📊 Token Usage Statistics:\n'));
     console.log(`Total Input Tokens: ${totalUsage.inputTokens.toLocaleString()}`);
     console.log(`Total Output Tokens: ${totalUsage.outputTokens.toLocaleString()}`);
     console.log(`Total Tokens: ${totalUsage.totalTokens.toLocaleString()}`);
     console.log(`Estimated Cost: $${this.calculateCost(totalUsage).toFixed(4)}`);
+    
+    logger.info(`Total token usage: ${totalUsage.inputTokens} input, ${totalUsage.outputTokens} output`);
   }
 
   private async showSessionUsage(): Promise<void> {
     if (!this.currentSession) {
+      logger.warn('No active session.');
       console.log(chalk.yellow('No active session.'));
       return;
     }
@@ -399,6 +464,8 @@ class PrettyCLI {
     console.log(`Output Tokens: ${usage.outputTokens.toLocaleString()}`);
     console.log(`Total Tokens: ${usage.totalTokens.toLocaleString()}`);
     console.log(`Estimated Cost: $${this.calculateCost(usage).toFixed(4)}`);
+    
+    logger.info(`Session token usage: ${usage.inputTokens} input, ${usage.outputTokens} output`);
   }
 
   private calculateCost(usage: TokenUsage): number {
@@ -426,4 +493,7 @@ class PrettyCLI {
 
 // Start the CLI
 const cli = new PrettyCLI();
-cli.init().catch(console.error); 
+cli.init().catch((error) => {
+  logger.error(`CLI initialization error: ${error}`);
+  console.error(error);
+}); 

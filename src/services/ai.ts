@@ -1,6 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { Message, TokenUsage, ContextFile } from '../types/index.js';
 import { DatabaseService } from './database.js';
+import { RequestDeduplicator } from '../utils/memoize.js';
+import { ErrorUtils } from '../utils/errors.js';
 
 export class AIService {
   private client: Anthropic;
@@ -18,12 +20,15 @@ export class AIService {
   async generateResponse(
     sessionId: string,
     userMessage: string,
-    contextFiles: ContextFile[] = [],
-    tools: any[] = []
+    contextFiles: ContextFile[] = []
   ): Promise<{ content: string; usage: TokenUsage }> {
     try {
-      // Get conversation history
-      const messages = await this.db.getMessages(sessionId);
+      // Get conversation history with deduplication
+      const messages = await RequestDeduplicator.deduplicateDbQuery(
+        'getMessages',
+        [sessionId],
+        () => this.db.getMessages(sessionId)
+      );
       
       // Apply conversation summarization if needed
       const optimizedMessages = await this.optimizeConversationHistory(messages, sessionId);
@@ -34,15 +39,17 @@ export class AIService {
       // Prepare messages for Claude
       const claudeMessages = this.prepareMessagesForClaude(optimizedMessages, userMessage);
       
-      // Make API call
-      const response = await this.client.messages.create({
-        model: this.model,
-        max_tokens: this.maxTokens,
-        system: systemPrompt,
-        messages: claudeMessages,
-        // Note: tools parameter is not supported in current Anthropic SDK version
-        // We'll handle tool calls differently if needed
-      });
+      // Make API call with deduplication
+      const response = await RequestDeduplicator.deduplicateApiCall(
+        'generateResponse',
+        { sessionId, userMessage, systemPrompt },
+        () => this.client.messages.create({
+          model: this.model,
+          max_tokens: this.maxTokens,
+          system: systemPrompt,
+          messages: claudeMessages,
+        })
+      );
 
       // Track token usage
       const usage: TokenUsage = {
@@ -59,7 +66,7 @@ export class AIService {
       };
     } catch (error) {
       console.error('AI Service Error:', error);
-      throw error;
+      throw ErrorUtils.handleAPIError(error, 'AI');
     }
   }
 
@@ -69,7 +76,11 @@ export class AIService {
 
     if (totalTokens > maxHistoryTokens) {
       // Get session to check if we already have a summary
-      const session = await this.db.getSession(sessionId);
+      const session = await RequestDeduplicator.deduplicateDbQuery(
+        'getSession',
+        [sessionId],
+        () => this.db.getSession(sessionId)
+      );
       
       if (session?.summaryMessageId) {
         // Find the summary message and return only messages after it
@@ -139,6 +150,7 @@ IMPORTANT GUIDELINES:
     prompt += `\nTOOLS AVAILABLE:
 - read_file: Read file contents
 - write_file: Write or update files
+- move_file: Move files from one location to another
 - list_files: List directory contents
 - search_files: Search for files by pattern
 - run_command: Execute shell commands
@@ -169,13 +181,18 @@ Use tools when needed to complete tasks efficiently.`;
   }
 
   async summarizeSession(sessionId: string): Promise<string> {
-    const messages = await this.db.getMessages(sessionId);
-    
-    if (messages.length === 0) {
-      return 'No messages to summarize.';
-    }
+    try {
+      const messages = await RequestDeduplicator.deduplicateDbQuery(
+        'getMessages',
+        [sessionId],
+        () => this.db.getMessages(sessionId)
+      );
+      
+      if (messages.length === 0) {
+        return 'No messages to summarize.';
+      }
 
-    const summaryPrompt = `Summarize this conversation in a concise way that would be helpful for continuing the work. Focus on:
+      const summaryPrompt = `Summarize this conversation in a concise way that would be helpful for continuing the work. Focus on:
 - What the user is trying to accomplish
 - Key decisions and changes made
 - Files being worked on
@@ -183,42 +200,49 @@ Use tools when needed to complete tasks efficiently.`;
 
 Keep it under 150 words.`;
 
-    try {
-      const response = await this.client.messages.create({
-        model: this.model,
-        max_tokens: 300,
-        messages: [
-          {
-            role: 'user',
-            content: summaryPrompt + '\n\n' + messages.map(m => `${m.role}: ${m.content}`).join('\n\n'),
-          },
-        ],
-      });
+      const response = await RequestDeduplicator.deduplicateApiCall(
+        'summarizeSession',
+        { sessionId, summaryPrompt },
+        () => this.client.messages.create({
+          model: this.model,
+          max_tokens: 300,
+          messages: [
+            {
+              role: 'user',
+              content: summaryPrompt + '\n\n' + messages.map(m => `${m.role}: ${m.content}`).join('\n\n'),
+            },
+          ],
+        })
+      );
 
       return response.content[0]?.text || 'Summary generation failed.';
     } catch (error) {
       console.error('Summary generation error:', error);
-      return 'Summary generation failed.';
+      throw ErrorUtils.handleAPIError(error, 'Summary');
     }
   }
 
   async generateTitle(sessionId: string, firstMessage: string): Promise<string> {
     try {
-      const response = await this.client.messages.create({
-        model: this.model,
-        max_tokens: 50,
-        messages: [
-          {
-            role: 'user',
-            content: `Generate a short, descriptive title (max 5 words) for this conversation: "${firstMessage}"`,
-          },
-        ],
-      });
+      const response = await RequestDeduplicator.deduplicateApiCall(
+        'generateTitle',
+        { firstMessage },
+        () => this.client.messages.create({
+          model: this.model,
+          max_tokens: 50,
+          messages: [
+            {
+              role: 'user',
+              content: `Generate a short, descriptive title (max 5 words) for this conversation: "${firstMessage}"`,
+            },
+          ],
+        })
+      );
 
       return response.content[0]?.text?.trim() || 'Untitled Session';
     } catch (error) {
       console.error('Title generation error:', error);
-      return 'Untitled Session';
+      throw ErrorUtils.handleAPIError(error, 'Title Generation');
     }
   }
 } 

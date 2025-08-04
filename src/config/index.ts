@@ -1,4 +1,5 @@
-import fs from 'fs-extra';
+import { writeFile, mkdir } from 'node:fs/promises';
+import { existsSync, readFileSync as syncReadFile } from 'node:fs';
 import path from 'path';
 import { Config } from '../types/index.js';
 
@@ -13,8 +14,8 @@ export class ConfigService {
 
   private loadConfig(): Config {
     try {
-      if (fs.existsSync(this.configPath)) {
-        const configData = fs.readFileSync(this.configPath, 'utf-8');
+      if (existsSync(this.configPath)) {
+        const configData = syncReadFile(this.configPath, 'utf-8');
         return JSON.parse(configData);
       }
     } catch (error) {
@@ -42,8 +43,8 @@ export class ConfigService {
 
   async saveConfig(): Promise<void> {
     try {
-      await fs.ensureDir(path.dirname(this.configPath));
-      await fs.writeFile(this.configPath, JSON.stringify(this.config, null, 2));
+      await mkdir(path.dirname(this.configPath), { recursive: true });
+      await writeFile(this.configPath, JSON.stringify(this.config, null, 2));
     } catch (error) {
       console.error('Error saving config:', error);
     }
