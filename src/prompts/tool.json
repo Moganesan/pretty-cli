@@ -158,6 +158,26 @@
           }
         }
       }
+    },
+    {
+      "name": "pretty-get-image",
+      "description": "Get related images from Unsplash API based on user prompt. Returns image URLs that can be used in the project.",
+      "parameters": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for finding related images",
+            "example": "modern office workspace"
+          },
+          "count": {
+            "type": "number",
+            "description": "Number of images to return (1-10)",
+            "example": 3
+          }
+        }
+      }
     }
   ]
   
