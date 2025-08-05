@@ -1,0 +1,163 @@
+[
+    {
+      "name": "pretty-add-dependency",
+      "description": "Add an npm package to the project. Format: package@version",
+      "parameters": {
+        "type": "object",
+        "required": ["package"],
+        "properties": {
+          "package": {
+            "type": "string",
+            "example": "lodash@latest"
+          }
+        }
+      }
+    },
+    {
+      "name": "pretty-search-files",
+      "description": "Search files using regex with optional include/exclude patterns and case sensitivity.",
+      "parameters": {
+        "type": "object",
+        "required": ["query", "include_pattern"],
+        "properties": {
+          "query": {
+            "type": "string",
+            "example": "useEffect\\("
+          },
+          "include_pattern": {
+            "type": "string",
+            "example": "src/"
+          },
+          "exclude_pattern": {
+            "type": "string",
+            "example": "src/components/ui/"
+          },
+          "case_sensitive": {
+            "type": "boolean",
+            "example": false
+          }
+        }
+      }
+    },
+    {
+      "name": "pretty-write",
+      "description": "Write or overwrite a file. Use only when line-replace isn't suitable. Prefer minimal edits and use '// ... keep existing code' for unchanged large sections.",
+      "parameters": {
+        "type": "object",
+        "required": ["file_path", "content"],
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "example": "src/main.ts"
+          },
+          "content": {
+            "type": "string",
+            "example": "console.log('Hello, World!')"
+          }
+        }
+      }
+    },
+    {
+      "name": "pretty-line-replace",
+      "description": "Replace specific lines in a file. Use this to edit existing code (preferred over full overwrite).",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "file_path",
+          "search",
+          "first_replaced_line",
+          "last_replaced_line",
+          "replace"
+        ],
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "example": "src/components/TaskList.tsx"
+          },
+          "search": {
+            "type": "string",
+            "description": "Existing code to match before replacement"
+          },
+          "replace": {
+            "type": "string",
+            "description": "New code to insert"
+          },
+          "first_replaced_line": {
+            "type": "number",
+            "description": "Start line (1-indexed)",
+            "example": 15
+          },
+          "last_replaced_line": {
+            "type": "number",
+            "description": "End line (1-indexed)",
+            "example": 28
+          }
+        }
+      }
+    },
+    {
+      "name": "pretty-view",
+      "description": "Read a file's content. Defaults to first 500 lines. Use 'lines' for large files or specific ranges.",
+      "parameters": {
+        "type": "object",
+        "required": ["file_path"],
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "example": "src/App.tsx"
+          },
+          "lines": {
+            "type": "string",
+            "example": "1-800,1001-1500"
+          }
+        }
+      }
+    },
+    {
+      "name": "pretty-remove-dependency",
+      "description": "Uninstall an npm package.",
+      "parameters": {
+        "type": "object",
+        "required": ["package"],
+        "properties": {
+          "package": {
+            "type": "string",
+            "example": "lodash"
+          }
+        }
+      }
+    },
+    {
+      "name": "pretty-rename",
+      "description": "Rename a file. Use instead of creating a new one and deleting the old.",
+      "parameters": {
+        "type": "object",
+        "required": ["original_file_path", "new_file_path"],
+        "properties": {
+          "original_file_path": {
+            "type": "string",
+            "example": "src/main.ts"
+          },
+          "new_file_path": {
+            "type": "string",
+            "example": "src/main_new.ts"
+          }
+        }
+      }
+    },
+    {
+      "name": "pretty-delete",
+      "description": "Delete a file by relative path.",
+      "parameters": {
+        "type": "object",
+        "required": ["file_path"],
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "example": "src/App.tsx"
+          }
+        }
+      }
+    }
+  ]
+  
