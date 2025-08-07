@@ -812,8 +812,8 @@ export class ToolsService {
     file_path: string;
     search: string;
     replace: string;
-    first_replaced_line: number;
-    last_replaced_line: number;
+    first_replaced_line?: number;
+    last_replaced_line?: number;
     toolCallId?: string;
   }): Promise<ToolResult> {
     try {
@@ -828,24 +828,52 @@ export class ToolsService {
       const content = await readFile(filePath, "utf-8");
       const lines = content.split("\n");
 
-      // Replace the specified lines
-      const newLines = lines.map((line, index) => {
-        const lineNumber = index + 1;
-        if (
-          lineNumber >= params.first_replaced_line &&
-          lineNumber <= params.last_replaced_line
-        ) {
-          return params.replace;
-        }
-        return line;
-      });
+      let newContent: string;
 
-      const newContent = newLines.join("\n");
+      // If search text is provided, use text-based replacement
+      if (params.search && params.search.trim()) {
+        // Check if the search text exists in the file
+        if (!content.includes(params.search)) {
+          return {
+            content: `Search text not found in file: "${params.search}". File content:\n\n${content}`,
+          };
+        }
+
+        // Replace the search text with the new content
+        newContent = content.replace(params.search, params.replace);
+      } 
+      // If line numbers are provided, use line-based replacement
+      else if (params.first_replaced_line && params.last_replaced_line) {
+        const newLines = lines.map((line, index) => {
+          const lineNumber = index + 1;
+          if (
+            lineNumber >= params.first_replaced_line! &&
+            lineNumber <= params.last_replaced_line!
+          ) {
+            return params.replace;
+          }
+          return line;
+        });
+        newContent = newLines.join("\n");
+      } 
+      // If neither search nor line numbers provided, return error
+      else {
+        return {
+          content: `Error: Either 'search' text or 'first_replaced_line' and 'last_replaced_line' must be provided`,
+        };
+      }
+
       await writeFile(filePath, newContent, "utf-8");
 
-      return {
-        content: `Lines ${params.first_replaced_line}-${params.last_replaced_line} replaced successfully in ${params.file_path}`,
-      };
+      if (params.search) {
+        return {
+          content: `Text replacement successful in ${params.file_path}. Replaced "${params.search}" with new content.`,
+        };
+      } else {
+        return {
+          content: `Lines ${params.first_replaced_line}-${params.last_replaced_line} replaced successfully in ${params.file_path}`,
+        };
+      }
     } catch (error) {
       return {
         content: `Error replacing lines: ${error}`,
