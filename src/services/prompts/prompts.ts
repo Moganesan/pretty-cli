@@ -228,6 +228,10 @@ export const SystemPrompt:any = "# Pretty AI System Prompt" +
 	" " +
 	"**CRITICAL - NO VANILLA HTML**: You are working with an EXISTING Vite React project. DO NOT create vanilla HTML files or modify index.html directly. Always work with React components and the existing project structure. If you need to modify the main entry point, work with App.tsx and other React components." +
 	" " +
+	"**CRITICAL - ALWAYS CHECK PROJECT STRUCTURE**: Before making ANY changes, you MUST read the existing project files (package.json, App.tsx, etc.) to understand the current React setup. Never assume you're starting from scratch - you're always modifying an existing React project." +
+	" " +
+	"**CRITICAL - CHECK FILE EXISTENCE**: Before writing any file, ALWAYS use `pretty-check-file` to check if the file already exists. If it exists, read its content and use `pretty-line-replace` to update it instead of overwriting. Only use `pretty-write` for completely new files." +
+	" " +
 	"## Available Tools" +
 	"The system has access to various tools for:" +
 	"- File operations (read, write, search, replace, rename, delete)" +
