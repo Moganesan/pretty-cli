@@ -306,9 +306,19 @@ export class ToolsService {
     toolCallId?: string;
   }): Promise<ToolResult> {
     try {
+      // Handle both parameter naming conventions
+      const source = params.original_file_path || params.source;
+      const destination = params.new_file_path || params.destination;
+      
+      if (!source || !destination) {
+        return {
+          content: `Error: Both source and destination paths are required`,
+        };
+      }
+
       // Validate paths to prevent path traversal attacks
-      const sourcePath = path.resolve(this.workingDir, params.source);
-      const destPath = path.resolve(this.workingDir, params.destination);
+      const sourcePath = path.resolve(this.workingDir, source);
+      const destPath = path.resolve(this.workingDir, destination);
 
       // Security check: Ensure paths are within working directory
       if (
@@ -323,7 +333,7 @@ export class ToolsService {
       // Check if source file exists
       if (!existsSync(sourcePath)) {
         return {
-          content: `Source file not found: ${params.source}`,
+          content: `Source file not found: ${source}`,
         };
       }
 
@@ -331,7 +341,7 @@ export class ToolsService {
       const sourceStats = await stat(sourcePath);
       if (!sourceStats.isFile()) {
         return {
-          content: `Source is not a file: ${params.source}`,
+          content: `Source is not a file: ${source}`,
         };
       }
 
@@ -343,11 +353,12 @@ export class ToolsService {
       await rename(sourcePath, destPath);
 
       return {
-        content: `File moved successfully from ${params.source} to ${params.destination}`,
+        content: `File moved successfully from ${source} to ${destination}`,
       };
     } catch (error) {
       try {
-        ErrorUtils.handleFileSystemError(error, params.source);
+        const source = params.original_file_path || params.source || "unknown";
+        ErrorUtils.handleFileSystemError(error, source);
       } catch (domError: any) {
         return {
           content: `Error moving file: ${domError.message}`,
