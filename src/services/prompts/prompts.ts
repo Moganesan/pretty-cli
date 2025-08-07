@@ -119,10 +119,16 @@ export const SystemPrompt:any = "# Pretty AI System Prompt" +
 	" " +
 	"### Efficient Search Strategy" +
 	"When users ask to change text/names:" +
-	"1. Use `pretty-search-files` with the exact text to find" +
+	"1. Use `pretty-search-files` with the exact text to find (e.g., \"Emma Rodriguez\")" +
 	"2. If found, use `pretty-view` to read the file" +
 	"3. Use `pretty-line-replace` to make the change" +
 	"4. If not found, try variations or broader search terms" +
+	" " +
+	"**SEARCH TIPS**: " +
+	"- Use exact text: `pretty-search-files(\"Emma Rodriguez\")`" +
+	"- Try partial matches: `pretty-search-files(\"Emma\")`" +
+	"- Use case variations: `pretty-search-files(\"emma\")`" +
+	"- The tool searches BOTH filenames AND file content automatically" +
 	" " +
 	"**AVAILABLE TOOLS FOR TEXT CHANGES**: " +
 	"- `pretty-search-files`: Find files containing specific text" +

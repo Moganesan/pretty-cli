@@ -476,7 +476,6 @@ export class ToolsService {
         : this.workingDir;
 
       const extensions = params.extensions || [];
-      const searchContent = params.searchContent || false;
       const pattern = params.query || params.pattern || "";
       
       if (!pattern) {
@@ -486,6 +485,7 @@ export class ToolsService {
       }
 
       const resultFiles: string[] = [];
+      const resultDetails: Array<{ file: string; line?: number; context?: string }> = [];
 
       // Recursive function to search directories
       const searchDirectory = async (dirPath: string): Promise<void> => {
@@ -500,7 +500,8 @@ export class ToolsService {
               if (
                 entry.name === "node_modules" ||
                 entry.name === ".git" ||
-                entry.name === "dist"
+                entry.name === "dist" ||
+                entry.name === ".pretty-cli"
               ) {
                 continue;
               }
@@ -511,6 +512,7 @@ export class ToolsService {
               // Check if file extension matches (if extensions are specified)
               if (extensions.length === 0 || extensions.includes(ext)) {
                 let shouldInclude = false;
+                const matchDetails: { line?: number; context?: string } = {};
 
                 // Check include/exclude patterns
                 const relativePath = path.relative(this.workingDir, fullPath);
@@ -525,30 +527,41 @@ export class ToolsService {
                   continue;
                 }
 
-                if (searchContent) {
-                  // Search within file content
-                  try {
-                    const content = await readFile(fullPath, "utf-8");
-                    const searchPattern = params.case_sensitive ? pattern : pattern.toLowerCase();
-                    const searchContent = params.case_sensitive ? content : content.toLowerCase();
-                    if (searchContent.includes(searchPattern)) {
-                      shouldInclude = true;
-                    }
-                  } catch {
-                    // Skip files that can't be read (binary files, etc.)
-                    continue;
-                  }
-                } else {
-                  // Search by filename pattern
-                  const fileName = params.case_sensitive ? entry.name : entry.name.toLowerCase();
+                // Always search content for text patterns (more useful for AI)
+                try {
+                  const content = await readFile(fullPath, "utf-8");
                   const searchPattern = params.case_sensitive ? pattern : pattern.toLowerCase();
-                  if (fileName.includes(searchPattern)) {
+                  const searchContent = params.case_sensitive ? content : content.toLowerCase();
+                  
+                  if (searchContent.includes(searchPattern)) {
                     shouldInclude = true;
+                    
+                    // Find line number and context
+                    const lines = content.split('\n');
+                    for (let i = 0; i < lines.length; i++) {
+                      const line = params.case_sensitive ? lines[i] : lines[i].toLowerCase();
+                      if (line.includes(searchPattern)) {
+                        matchDetails.line = i + 1;
+                        matchDetails.context = lines[i].trim();
+                        break;
+                      }
+                    }
                   }
+                } catch {
+                  // Skip files that can't be read (binary files, etc.)
+                  continue;
+                }
+
+                // Also check filename for broader search
+                const fileName = params.case_sensitive ? entry.name : entry.name.toLowerCase();
+                const searchPattern = params.case_sensitive ? pattern : pattern.toLowerCase();
+                if (fileName.includes(searchPattern)) {
+                  shouldInclude = true;
                 }
 
                 if (shouldInclude) {
                   resultFiles.push(relativePath);
+                  resultDetails.push({ file: relativePath, ...matchDetails });
                 }
               }
             }
@@ -564,12 +577,29 @@ export class ToolsService {
       // Sort results for consistent output
       resultFiles.sort();
 
-      const searchType = searchContent ? "content" : "filename";
-      const extensionFilter =
-        extensions.length > 0 ? ` (${extensions.join(", ")} files only)` : "";
+      // Build detailed result
+      let resultContent = `Found ${resultFiles.length} files matching "${pattern}":\n\n`;
+      
+      for (const detail of resultDetails) {
+        resultContent += `📁 ${detail.file}`;
+        if (detail.line) {
+          resultContent += ` (line ${detail.line})`;
+        }
+        if (detail.context) {
+          resultContent += `\n   Context: "${detail.context}"`;
+        }
+        resultContent += '\n\n';
+      }
+
+      if (resultFiles.length === 0) {
+        resultContent += `No files found containing "${pattern}". Try:\n`;
+        resultContent += `- Different case (e.g., "emma" vs "Emma")\n`;
+        resultContent += `- Partial matches (e.g., "Emma" vs "Emma Rodriguez")\n`;
+        resultContent += `- Broader search terms\n`;
+      }
 
       return {
-        content: `Found ${resultFiles.length} files matching "${pattern}" in ${searchType}${extensionFilter}:\n${resultFiles.join("\n")}`,
+        content: resultContent,
       };
     } catch (error) {
       return {
