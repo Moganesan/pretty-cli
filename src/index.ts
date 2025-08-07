@@ -280,6 +280,10 @@ class PrettyCLI {
           title: "Claude 3.5 Sonnet (Recommended)",
           value: "claude-3-5-sonnet-20241022",
         },
+        {
+          title: "Claude 3.5 Haiku",
+          value: "claude-3-5-haiku-20241022",
+        },
         { title: "claude-3 haiku", value: "claude-3-haiku-20240307" },
         { title: "Claude 3 Opus", value: "claude-3-opus-20240229" },
       ],
