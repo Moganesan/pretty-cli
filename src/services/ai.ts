@@ -38,12 +38,13 @@ export class AIService {
     this.toolsService = new ToolsService(process.cwd());
   }
 
-  private async logResponse(response: any, userMessage: string, contextFiles: ContextFile[] = []): Promise<void> {
+  private async logResponse(response: any, userMessage: string, contextFiles: ContextFile[] = [], systemPromptSent: boolean = false): Promise<void> {
     try {
       const logEntry = {
         timestamp: new Date().toISOString(),
         userMessage,
         model: this.model,
+        systemPromptSent,
         response: {
           id: response.id,
           content: response.content,
@@ -188,9 +189,11 @@ export class AIService {
       };
 
       // Only include system prompt for the initial call
+      let systemPromptSent = false;
       if (state.isInitialCall) {
         apiCallParams.system = systemPrompt;
         state.isInitialCall = false; // Mark that we've made the initial call
+        systemPromptSent = true;
         console.log("🔧 Making initial API call with system prompt");
       } else {
         console.log("🔧 Making API call without system prompt (tool result follow-up)");
@@ -204,7 +207,7 @@ export class AIService {
       state.totalOutputTokens += response.usage?.output_tokens || 0;
 
       // Log the response
-      await this.logResponse(response, "Conversation step", []);
+      await this.logResponse(response, "Conversation step", [], systemPromptSent);
 
       // Check if there are tool calls
       const toolUseBlocks = response.content.filter((block: any) => block.type === 'tool_use');
