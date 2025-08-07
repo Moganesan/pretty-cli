@@ -5,7 +5,6 @@ import chalk from "chalk";
 import prompts from "prompts";
 import { AIService } from "./services/ai.js";
 import { ToolsService } from "./services/tools.js";
-import { ProjectMemoryService } from "./services/project-memory.js";
 import { ResponseParser } from "./services/response-parser.js";
 import { ConfigService } from "./config/index.js";
 import { ProgressUtils } from "./utils/progress.js";
@@ -17,7 +16,6 @@ class PrettyCLI {
   private config: ConfigService;
   private ai: AIService;
   private tools: ToolsService;
-  private projectMemory: ProjectMemoryService;
   private responseParser: ResponseParser;
   private currentSessionId: string | null = null;
 
@@ -30,8 +28,7 @@ class PrettyCLI {
       this.config.getMaxTokens()
     );
     this.tools = new ToolsService(process.cwd());
-    this.projectMemory = new ProjectMemoryService(process.cwd());
-    this.responseParser = new ResponseParser(this.tools, this.projectMemory);
+    this.responseParser = new ResponseParser(this.tools);
 
     // Set up logging
     if (this.config.isDebug()) {
@@ -360,31 +357,12 @@ class PrettyCLI {
     console.log();
   }
 
-  private async manageProjectMemory(options: any): Promise<void> {
-    if (options.index) {
-      console.log(chalk.blue("🔍 Indexing project into memory..."));
-      await this.projectMemory.indexProject();
-      console.log(chalk.green("✅ Project indexed successfully!"));
-    } else if (options.stats) {
-      console.log(chalk.blue("📊 Project Memory Statistics:"));
-      const stats = await this.projectMemory.getMemoryStats();
-      console.log(`Total Files: ${stats.totalFiles}`);
-      console.log(
-        `File Types: ${Object.entries(stats.fileTypes)
-          .map(([type, count]) => `${type}: ${count}`)
-          .join(", ")}`
-      );
-    } else if (options.clear) {
-      console.log(chalk.blue("🧹 Clearing project memory..."));
-      await this.projectMemory.clearProjectMemory();
-      console.log(chalk.green("✅ Project memory cleared!"));
-    } else {
-      console.log(
-        chalk.yellow(
-          "Use --index, --stats, or --clear to manage project memory."
-        )
-      );
-    }
+  private async manageProjectMemory(_options: any): Promise<void> {
+    console.log(
+      chalk.yellow(
+        "Project memory functionality has been removed. Use direct file operations instead."
+      )
+    );
   }
 
   private async executeLLMResponse(response: string): Promise<void> {
