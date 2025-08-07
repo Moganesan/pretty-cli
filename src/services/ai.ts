@@ -1,248 +1,553 @@
-import Anthropic from '@anthropic-ai/sdk';
-import { Message, TokenUsage, ContextFile } from '../types/index.js';
-import { DatabaseService } from './database.js';
-import { RequestDeduplicator } from '../utils/memoize.js';
-import { ErrorUtils } from '../utils/errors.js';
+import { ContextFile } from "../types/index.js";
+import { ErrorUtils } from "../utils/errors.js";
+import Anthropic from "@anthropic-ai/sdk";
+import { SystemPrompt } from "./prompts/prompts.js";
+import { ToolsService } from "./tools.js";
+import { writeFile, readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import path from "path";
+
+
+
+export interface TokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+}
 
 export class AIService {
-  private client: Anthropic;
-  private db: DatabaseService;
+  private apiKey: string;
   private model: string;
   private maxTokens: number;
+  private agentPrompt: string | null = null;
+  private toolsConfig: any[] | null = null;
+  private toolsService: ToolsService;
 
-  constructor(apiKey: string, model: string, maxTokens: number, db: DatabaseService) {
-    this.client = new Anthropic({ apiKey });
-    this.db = db;
+  // Configuration for conversation loop
+  private readonly MAX_TOOL_CALLS = 20;
+  private readonly MAX_EXECUTION_TIME = 300000; // 5 minutes
+  private readonly MAX_RETRIES = 3;
+
+  private anthropic: Anthropic;
+
+  constructor(apiKey: string, model: string, maxTokens: number) {
+    this.apiKey = apiKey;
     this.model = model;
     this.maxTokens = maxTokens;
+    this.anthropic = new Anthropic({ apiKey: this.apiKey });
+    this.toolsService = new ToolsService(process.cwd());
+  }
+
+  private async logResponse(response: any, userMessage: string, contextFiles: ContextFile[] = []): Promise<void> {
+    try {
+      const logEntry = {
+        timestamp: new Date().toISOString(),
+        userMessage,
+        model: this.model,
+        response: {
+          id: response.id,
+          content: response.content,
+          usage: response.usage,
+          role: response.role,
+          stop_reason: response.stop_reason,
+          stop_sequence: response.stop_sequence,
+          type: response.type
+        },
+        contextFiles: contextFiles.map(file => ({
+          path: file.path,
+          type: file.type
+        }))
+      };
+
+      const logFilePath = path.join(process.cwd(), "ai-responses.json");
+      let existingLogs = [];
+
+      if (existsSync(logFilePath)) {
+        try {
+          const existingContent = await readFile(logFilePath, "utf-8");
+          existingLogs = JSON.parse(existingContent);
+        } catch {
+          console.warn("Could not read existing ai-responses.json, starting fresh");
+        }
+      }
+
+      existingLogs.push(logEntry);
+      await writeFile(logFilePath, JSON.stringify(existingLogs, null, 2), "utf-8");
+    } catch (error) {
+      console.warn("Failed to log AI response:", error);
+    }
+  }
+
+  private async logConversationStats(state: {
+    toolCallCount: number;
+    totalInputTokens: number;
+    totalOutputTokens: number;
+    startTime: number;
+  }): Promise<void> {
+    const duration = Date.now() - state.startTime;
+    console.log(`📊 Conversation Stats:`);
+    console.log(`   - Tool calls: ${state.toolCallCount}`);
+    console.log(`   - Input tokens: ${state.totalInputTokens}`);
+    console.log(`   - Output tokens: ${state.totalOutputTokens}`);
+    console.log(`   - Duration: ${duration}ms`);
   }
 
   async generateResponse(
-    sessionId: string,
     userMessage: string,
     contextFiles: ContextFile[] = []
   ): Promise<{ content: string; usage: TokenUsage }> {
     try {
-      // Get conversation history with deduplication
-      const messages = await RequestDeduplicator.deduplicateDbQuery(
-        'getMessages',
-        [sessionId],
-        () => this.db.getMessages(sessionId)
-      );
-      
-      // Apply conversation summarization if needed
-      const optimizedMessages = await this.optimizeConversationHistory(messages, sessionId);
-      
+      // Load agent prompt and tools if not already loaded
+      this.loadAgentPromptAndTools();
+
       // Build system prompt with context
       const systemPrompt = this.buildSystemPrompt(contextFiles);
-      
-      // Prepare messages for Claude
-      const claudeMessages = this.prepareMessagesForClaude(optimizedMessages, userMessage);
-      
-      // Make API call with deduplication
-      const response = await RequestDeduplicator.deduplicateApiCall(
-        'generateResponse',
-        { sessionId, userMessage, systemPrompt },
-        () => this.client.messages.create({
-          model: this.model,
-          max_tokens: this.maxTokens,
-          system: systemPrompt,
-          messages: claudeMessages,
-        })
-      );
 
-      // Track token usage
-      const usage: TokenUsage = {
-        inputTokens: response.usage?.input_tokens || 0,
-        outputTokens: response.usage?.output_tokens || 0,
-        totalTokens: response.usage?.input_tokens + response.usage?.output_tokens || 0,
+      console.log("System Prompt", systemPrompt);
+
+      const tools = this.toolsConfig as any;
+
+      // Initialize conversation state
+      const conversationState = {
+        messages: [
+          {
+            role: "user" as const,
+            content: userMessage,
+          },
+        ],
+        totalInputTokens: 0,
+        totalOutputTokens: 0,
+        toolCallCount: 0,
+        maxToolCalls: this.MAX_TOOL_CALLS,
+        startTime: Date.now(),
+        maxExecutionTime: this.MAX_EXECUTION_TIME,
+        retryCount: 0,
+        isInitialCall: true, // Initialize as true for the first call
       };
 
-      await this.db.trackUsage(sessionId, usage);
+      // Start the conversation loop
+      const finalResponse = await this.handleConversationLoop(conversationState, systemPrompt, tools);
+
+      // Log conversation statistics
+      await this.logConversationStats(conversationState);
 
       return {
-        content: response.content[0]?.text || '',
-        usage,
+        content: finalResponse.content,
+        usage: {
+          inputTokens: conversationState.totalInputTokens,
+          outputTokens: conversationState.totalOutputTokens,
+          totalTokens: conversationState.totalInputTokens + conversationState.totalOutputTokens,
+        },
       };
     } catch (error) {
-      console.error('AI Service Error:', error);
-      throw ErrorUtils.handleAPIError(error, 'AI');
+      console.error("AI Service Error:", error);
+      throw ErrorUtils.handleAPIError(error, "AI");
     }
   }
 
-  private async optimizeConversationHistory(messages: Message[], sessionId: string): Promise<Message[]> {
-    const totalTokens = messages.reduce((sum, msg) => sum + msg.content.length / 4, 0);
-    const maxHistoryTokens = 8000; // Keep history under 8k tokens
+  private async handleConversationLoop(
+    state: {
+      messages: any[];
+      totalInputTokens: number;
+      totalOutputTokens: number;
+      toolCallCount: number;
+      maxToolCalls: number;
+      startTime: number;
+      maxExecutionTime: number;
+      retryCount: number;
+      isInitialCall: boolean;
+    },
+    systemPrompt: string,
+    tools: any[]
+  ): Promise<{ content: string }> {
+    
+    // Check for timeout
+    if (Date.now() - state.startTime > state.maxExecutionTime) {
+      console.warn("⚠️ Conversation timeout reached");
+      return {
+        content: "The conversation took too long to complete. Please try a simpler request.",
+      };
+    }
 
-    if (totalTokens > maxHistoryTokens) {
-      // Get session to check if we already have a summary
-      const session = await RequestDeduplicator.deduplicateDbQuery(
-        'getSession',
-        [sessionId],
-        () => this.db.getSession(sessionId)
-      );
+    // Check for maximum tool calls
+    if (state.toolCallCount >= state.maxToolCalls) {
+      console.warn("⚠️ Maximum tool calls reached");
+      return {
+        content: "Too many tool calls were made. Please try a simpler request.",
+      };
+    }
+
+    try {
+      // Prepare API call parameters
+      const apiCallParams: any = {
+        model: this.model,
+        max_tokens: this.maxTokens,
+        temperature: 1,
+        tools: tools,
+        messages: state.messages,
+      };
+
+      // Only include system prompt for the initial call
+      if (state.isInitialCall) {
+        apiCallParams.system = systemPrompt;
+        state.isInitialCall = false; // Mark that we've made the initial call
+        console.log("🔧 Making initial API call with system prompt");
+      } else {
+        console.log("🔧 Making API call without system prompt (tool result follow-up)");
+      }
+
+      // Make API call
+      const response = await this.anthropic.messages.create(apiCallParams);
+
+      // Update token usage
+      state.totalInputTokens += response.usage?.input_tokens || 0;
+      state.totalOutputTokens += response.usage?.output_tokens || 0;
+
+      // Log the response
+      await this.logResponse(response, "Conversation step", []);
+
+      // Check if there are tool calls
+      const toolUseBlocks = response.content.filter((block: any) => block.type === 'tool_use');
       
-      if (session?.summaryMessageId) {
-        // Find the summary message and return only messages after it
-        const summaryIndex = messages.findIndex(msg => msg.id === session.summaryMessageId);
-        if (summaryIndex !== -1) {
-          return messages.slice(summaryIndex);
+      if (toolUseBlocks.length > 0) {
+        console.log(`🔧 Found ${toolUseBlocks.length} tool call(s)!`);
+        state.toolCallCount++;
+
+        // Execute all tool calls in parallel
+        const toolResults = await Promise.all(
+          toolUseBlocks.map(async (toolUse: any) => {
+            const result = await this.executeToolCall(toolUse);
+            return {
+              toolUseId: toolUse.id,
+              result: result,
+            };
+          })
+        );
+
+        // Add assistant message with tool calls
+        state.messages.push({
+          role: "assistant",
+          content: response.content,
+        });
+
+        // Add tool results to conversation
+        state.messages.push({
+          role: "user",
+          content: toolResults.map(({ toolUseId, result }) => ({
+            type: "tool_result",
+            tool_use_id: toolUseId,
+            content: result.content,
+          })),
+        });
+
+        // Continue the conversation loop
+        return await this.handleConversationLoop(state, systemPrompt, tools);
+      } else {
+        // No tool calls, return the final response
+        console.log("📝 No more tool calls, returning final response");
+        return {
+          content: response.content[0]?.type === "text" ? response.content[0].text : "",
+        };
+      }
+    } catch (error) {
+      console.error("Error in conversation loop:", error);
+      
+      // Retry logic for transient errors
+      if (state.retryCount < this.MAX_RETRIES) {
+        console.log(`🔄 Retrying... (${state.retryCount + 1}/${this.MAX_RETRIES})`);
+        state.retryCount++;
+        
+        // Wait a bit before retrying (simple delay)
+        await new Promise(resolve => {
+          const start = Date.now();
+          while (Date.now() - start < 1000 * state.retryCount) {
+            // Busy wait
+          }
+          resolve(undefined);
+        });
+        
+        return await this.handleConversationLoop(state, systemPrompt, tools);
+      }
+      
+      return {
+        content: `An error occurred during the conversation: ${error}`,
+      };
+    }
+  }
+
+  private async executeToolCall(toolUse: any): Promise<any> {
+    const toolName = toolUse.name;
+    const toolInput = toolUse.input;
+    const toolCallId = toolUse.id;
+
+    console.log(`🔧 Executing tool: ${toolName} with input:`, toolInput);
+
+    try {
+      let result;
+      switch (toolName) {
+        case "pretty-view":
+          result = await this.toolsService.readFile({ ...toolInput, toolCallId });
+          break;
+
+        case "pretty-write":
+          result = await this.toolsService.writeFile({ ...toolInput, toolCallId });
+          break;
+
+        case "pretty-search-files":
+          result = await this.toolsService.searchFiles({ ...toolInput, toolCallId });
+          break;
+
+        case "pretty-line-replace":
+          result = await this.toolsService.replaceLines({ ...toolInput, toolCallId });
+          break;
+
+        case "pretty-rename":
+          result = await this.toolsService.moveFile({ ...toolInput, toolCallId });
+          break;
+
+        case "pretty-delete":
+          result = await this.toolsService.deleteFile({ ...toolInput, toolCallId });
+          break;
+
+        case "pretty-add-dependency":
+          result = await this.toolsService.addDependency({ ...toolInput, toolCallId });
+          break;
+
+        case "pretty-remove-dependency":
+          result = await this.toolsService.removeDependency({ ...toolInput, toolCallId });
+          break;
+
+        case "pretty-get-image":
+          result = await this.toolsService.getImage({ ...toolInput, toolCallId });
+          break;
+
+        default:
+          console.log(`⚠️  Unknown tool: ${toolName}`);
+          result = {
+            content: `Tool ${toolName} not implemented`,
+            isError: true,
+          };
+      }
+
+      // Ensure toolCallId is included in the result
+      return {
+        ...result,
+        toolCallId: toolCallId,
+        toolName: toolName,
+      };
+    } catch (error: any) {
+      console.error(`❌ Error executing tool ${toolName}:`, error);
+      return {
+        toolCallId: toolCallId,
+        toolName: toolName,
+        content: `Error executing ${toolName}: ${error.message}`,
+        isError: true,
+      };
+    }
+  }
+
+
+
+  private loadAgentPromptAndTools(): void {
+    if (this.agentPrompt && this.toolsConfig) {
+      return; // Already loaded
+    }
+
+    // Hardcode the cleaned-up agent prompt
+    this.agentPrompt = SystemPrompt;
+
+    // Directly embed the tools configuration in Anthropic SDK format
+    this.toolsConfig = [
+      {
+        "name": "pretty-add-dependency",
+        "description": "Add an npm package to the project. Format: package@version",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "package": {
+              "type": "string",
+              "description": "The package name and version to add"
+            }
+          },
+          "required": ["package"]
+        }
+      },
+      {
+        "name": "pretty-search-files",
+        "description": "Search files using regex with optional include/exclude patterns and case sensitivity.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "Search query pattern"
+            },
+            "include_pattern": {
+              "type": "string",
+              "description": "File pattern to include (optional)"
+            },
+            "exclude_pattern": {
+              "type": "string",
+              "description": "File pattern to exclude (optional)"
+            },
+            "case_sensitive": {
+              "type": "boolean",
+              "description": "Whether search is case sensitive (optional, default: false)"
+            }
+          },
+          "required": ["query"]
+        }
+      },
+      {
+        "name": "pretty-write",
+        "description": "Write or overwrite a file. Use only when line-replace isn't suitable. Prefer minimal edits and use '// ... keep existing code' for unchanged large sections.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "file_path": {
+              "type": "string",
+              "description": "Path to the file to write"
+            },
+            "content": {
+              "type": "string",
+              "description": "Content to write to the file"
+            }
+          },
+          "required": ["file_path", "content"]
+        }
+      },
+      {
+        "name": "pretty-line-replace",
+        "description": "Replace content in a file. Can use text search or line numbers. Use this to edit existing code (preferred over full overwrite).",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "file_path": {
+              "type": "string",
+              "description": "Path to the file to edit"
+            },
+            "search": {
+              "type": "string",
+              "description": "Existing code text to match before replacement (use this for text-based replacement)"
+            },
+            "replace": {
+              "type": "string",
+              "description": "New code to insert"
+            },
+            "first_replaced_line": {
+              "type": "number",
+              "description": "Start line number for line-based replacement (1-indexed)"
+            },
+            "last_replaced_line": {
+              "type": "number",
+              "description": "End line number for line-based replacement (1-indexed)"
+            }
+          },
+          "required": ["file_path", "replace"]
+        }
+      },
+      {
+        "name": "pretty-view",
+        "description": "Read a file's content. Defaults to first 500 lines. Use 'lines' for large files or specific ranges.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "file_path": {
+              "type": "string",
+              "description": "Path to the file to read"
+            },
+            "lines": {
+              "type": "string",
+              "description": "Line range to read (e.g., '1-800,1001-1500')"
+            }
+          },
+          "required": ["file_path"]
+        }
+      },
+      {
+        "name": "pretty-remove-dependency",
+        "description": "Uninstall an npm package.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "package": {
+              "type": "string",
+              "description": "The package name to remove"
+            }
+          },
+          "required": ["package"]
+        }
+      },
+      {
+        "name": "pretty-rename",
+        "description": "Rename a file. Use instead of creating a new one and deleting the old.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "original_file_path": {
+              "type": "string",
+              "description": "Original file path"
+            },
+            "new_file_path": {
+              "type": "string",
+              "description": "New file path"
+            }
+          },
+          "required": ["original_file_path", "new_file_path"]
+        }
+      },
+      {
+        "name": "pretty-delete",
+        "description": "Delete a file by relative path.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "file_path": {
+              "type": "string",
+              "description": "Path to the file to delete"
+            }
+          },
+          "required": ["file_path"]
+        }
+      },
+      {
+        "name": "pretty-get-image",
+        "description": "Get related images from Unsplash API based on user prompt. Returns image URLs that can be used in the project.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "Search query for finding related images"
+            },
+            "count": {
+              "type": "number",
+              "description": "Number of images to return (1-10)"
+            }
+          },
+          "required": ["query"]
         }
       }
-
-      // Create a summary if we don't have one
-      const summary = await this.createConversationSummary(messages);
-      
-      // Update session with summary message ID
-      if (session) {
-        session.summaryMessageId = summary.id;
-        await this.db.updateSession(session);
-      }
-
-      // Return only the summary and recent messages
-      return [summary, ...messages.slice(-5)]; // Keep last 5 messages
-    }
-
-    return messages;
-  }
-
-  private async createConversationSummary(messages: Message[]): Promise<Message> {
-    const summaryPrompt = `Provide a concise summary of this conversation focusing on:
-1. What the user is trying to accomplish
-2. Key decisions made
-3. Files being worked on
-4. Current state and next steps
-
-Keep the summary under 200 words.`;
-
-    const summaryMessage: Omit<Message, 'id' | 'createdAt' | 'updatedAt'> = {
-      sessionId: messages[0]?.sessionId || '',
-      role: 'assistant',
-      content: summaryPrompt,
-      model: this.model,
-      provider: 'anthropic',
-    };
-
-    return await this.db.createMessage(summaryMessage);
+    ];
   }
 
   private buildSystemPrompt(contextFiles: ContextFile[]): string {
-    let prompt = `You are Pretty CLI, a helpful code assistant. You help users with software development tasks.
+    if (!this.agentPrompt) {
+      this.loadAgentPromptAndTools();
+    }
+    let prompt = this.agentPrompt as string;
 
-IMPORTANT GUIDELINES:
-- Be concise and direct
-- Focus only on the specific request
-- Minimize token usage while maintaining quality
-- Use available tools when needed
-- Follow existing code patterns and conventions
-- Don't explain unless asked
-- Provide working code immediately
+    // Add explicit instruction to start building immediately
+    prompt += `\n\n## CRITICAL INSTRUCTION:\nWhen a user provides a clear request to build something (like "Create a portfolio website"), you should IMMEDIATELY start building it. Do not ask for clarification unless the request is truly unclear. If the user describes what they want to build, start implementing it right away using the available tools.`;
 
-`;
-
+    // Add project context if available
     if (contextFiles.length > 0) {
-      prompt += `\nPROJECT CONTEXT:\n`;
-      contextFiles.forEach(file => {
-        prompt += `\n# ${file.path}\n${file.content}\n`;
+      prompt += `\n\n## PROJECT CONTEXT:\n`;
+      contextFiles.forEach((file) => {
+        prompt += `\n### ${file.path}\n\`\`\`\n${file.content}\n\`\`\`\n`;
       });
     }
-
-    prompt += `\nTOOLS AVAILABLE:
-- read_file: Read file contents
-- write_file: Write or update files
-- move_file: Move files from one location to another
-- list_files: List directory contents
-- search_files: Search for files by pattern
-- run_command: Execute shell commands
-
-Use tools when needed to complete tasks efficiently.`;
 
     return prompt;
   }
-
-  private prepareMessagesForClaude(messages: Message[], userMessage: string): any[] {
-    const claudeMessages: any[] = [];
-
-    // Add conversation history
-    messages.forEach(msg => {
-      claudeMessages.push({
-        role: msg.role,
-        content: msg.content,
-      });
-    });
-
-    // Add current user message
-    claudeMessages.push({
-      role: 'user',
-      content: userMessage,
-    });
-
-    return claudeMessages;
-  }
-
-  async summarizeSession(sessionId: string): Promise<string> {
-    try {
-      const messages = await RequestDeduplicator.deduplicateDbQuery(
-        'getMessages',
-        [sessionId],
-        () => this.db.getMessages(sessionId)
-      );
-      
-      if (messages.length === 0) {
-        return 'No messages to summarize.';
-      }
-
-      const summaryPrompt = `Summarize this conversation in a concise way that would be helpful for continuing the work. Focus on:
-- What the user is trying to accomplish
-- Key decisions and changes made
-- Files being worked on
-- Current state and next steps
-
-Keep it under 150 words.`;
-
-      const response = await RequestDeduplicator.deduplicateApiCall(
-        'summarizeSession',
-        { sessionId, summaryPrompt },
-        () => this.client.messages.create({
-          model: this.model,
-          max_tokens: 300,
-          messages: [
-            {
-              role: 'user',
-              content: summaryPrompt + '\n\n' + messages.map(m => `${m.role}: ${m.content}`).join('\n\n'),
-            },
-          ],
-        })
-      );
-
-      return response.content[0]?.text || 'Summary generation failed.';
-    } catch (error) {
-      console.error('Summary generation error:', error);
-      throw ErrorUtils.handleAPIError(error, 'Summary');
-    }
-  }
-
-  async generateTitle(sessionId: string, firstMessage: string): Promise<string> {
-    try {
-      const response = await RequestDeduplicator.deduplicateApiCall(
-        'generateTitle',
-        { firstMessage },
-        () => this.client.messages.create({
-          model: this.model,
-          max_tokens: 50,
-          messages: [
-            {
-              role: 'user',
-              content: `Generate a short, descriptive title (max 5 words) for this conversation: "${firstMessage}"`,
-            },
-          ],
-        })
-      );
-
-      return response.content[0]?.text?.trim() || 'Untitled Session';
-    } catch (error) {
-      console.error('Title generation error:', error);
-      throw ErrorUtils.handleAPIError(error, 'Title Generation');
-    }
-  }
-} 
+}
