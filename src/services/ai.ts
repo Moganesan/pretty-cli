@@ -104,6 +104,15 @@ export class AIService {
       // Load agent prompt and tools if not already loaded
       this.loadAgentPromptAndTools();
 
+             // Validate user input
+       const validationResult = this.validateUserInput(userMessage);
+       if (!validationResult.isValid) {
+         return {
+           content: `Request is unclear or too vague. ${validationResult.reason}\n\nSuggestions: ${validationResult.suggestions?.join(', ')}.\n\n${this.getHelpfulExamples()}\n\nPlease try again with more specific details.`,
+           usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
+         };
+       }
+
       // Build system prompt with context
       const systemPrompt = this.buildSystemPrompt(contextFiles);
 
@@ -129,8 +138,8 @@ export class AIService {
         isInitialCall: true, // Initialize as true for the first call
       };
 
-      // Start the conversation loop with optimization
-      const finalResponse = await this.optimizeConversationFlow(conversationState, systemPrompt, tools);
+      // Start the conversation loop with single response optimization
+      const finalResponse = await this.optimizeForSingleResponse(conversationState, systemPrompt, tools);
 
       // Log conversation statistics
       await this.logConversationStats(conversationState);
@@ -147,6 +156,55 @@ export class AIService {
       console.error("AI Service Error:", error);
       throw ErrorUtils.handleAPIError(error, "AI");
     }
+  }
+
+  private getMaxTokensForModel(): number {
+    // Model-specific token limits (actual maximum supported tokens)
+    const modelLimits: { [key: string]: number } = {
+      // Claude 3 models
+      'claude-3-haiku-20240307': 4096,
+      'claude-3-sonnet-20240229': 4096,
+      'claude-3-opus-20240229': 4096,
+      
+      // Claude 3.5 models
+      'claude-3-5-sonnet-20241022': 8192,
+      'claude-3-5-haiku-20241022': 8192,
+      'claude-3-5-opus-20241022': 8192,
+      
+      // Claude 4 models (higher limits)
+      'claude-4-sonnet-20241120': 20000,
+      'claude-4-haiku-20241120': 20000,
+      'claude-4-opus-20241120': 20000,
+      
+      // Legacy models
+      'claude-2.1': 4096,
+      'claude-2.0': 4096,
+      'claude-instant-1.2': 4096,
+      'claude-instant-1.1': 4096
+    };
+
+    // Get the limit for the current model, default to 4096 for safety
+    return modelLimits[this.model] || 4096;
+  }
+
+  private async optimizeForSingleResponse(
+    state: any,
+    systemPrompt: string,
+    tools: any[]
+  ): Promise<{ content: string }> {
+    // Add instruction to make all tool calls in single response
+    const enhancedSystemPrompt = systemPrompt + `
+
+## CRITICAL EFFICIENCY INSTRUCTION:
+Make ALL necessary tool calls in a single response. Do not make one tool call at a time. Instead, analyze what needs to be done and make all required tool calls together. This includes:
+- Reading multiple files at once
+- Creating multiple components in one response
+- Updating multiple files simultaneously
+- Combining file operations with dependency management
+
+Example: If you need to create a component, update styles, and add dependencies, make ALL these tool calls in one response.`;
+
+    return await this.handleConversationLoop(state, enhancedSystemPrompt, tools);
   }
 
   private async optimizeConversationFlow(
@@ -286,7 +344,7 @@ export class AIService {
       // Prepare API call parameters
       const apiCallParams: any = {
         model: this.model,
-        max_tokens: this.maxTokens,
+        max_tokens: this.getMaxTokensForModel(), // Use model-specific max tokens
         temperature: 1,
         tools: tools,
         system: systemPrompt, // Always include system prompt
@@ -469,7 +527,128 @@ export class AIService {
     }
   }
 
+  private getHelpfulExamples(): string {
+    return `
+Here are some good examples of specific requests:
 
+✅ **Good Examples:**
+- "Create a portfolio website for a freelance graphic designer with soft pastel colors"
+- "Build an ecommerce website for a coffee shop with online ordering"
+- "Design a landing page for a SaaS startup with dark theme"
+- "Make a restaurant website with menu, reservations, and contact form"
+- "Create a blog website for a travel photographer with image galleries"
+
+❌ **Too Vague:**
+- "create a website"
+- "build something"
+- "make an app"
+- "design a site"
+
+Please provide specific details about:
+- Type of website (portfolio, ecommerce, blog, landing page, etc.)
+- Target audience or business type
+- Key features you need
+- Design preferences (colors, style, theme)
+- Purpose and goals
+`;
+  }
+
+  private validateUserInput(userMessage: string): { isValid: boolean; reason?: string; suggestions?: string[] } {
+    // Check for extremely vague requests
+    const vaguePatterns = [
+      /^create\s+(a\s+)?(website|app|site)$/i,
+      /^build\s+(a\s+)?(website|app|site)$/i,
+      /^make\s+(a\s+)?(website|app|site)$/i,
+      /^design\s+(a\s+)?(website|app|site)$/i,
+      /^develop\s+(a\s+)?(website|app|site)$/i
+    ];
+
+    // Check for random or unclear requests
+    const randomPatterns = [
+      /^(just\s+)?(create|build|make|design|develop)\s+(something|anything)$/i,
+      /^(i\s+want\s+)?(a\s+)?(website|app|site)$/i,
+      /^(can\s+you\s+)?(create|build|make|design|develop)\s+(a\s+)?(website|app|site)\s*$/i
+    ];
+
+    // Check for requests without specific context
+    const hasSpecificContext = (
+      userMessage.includes('portfolio') ||
+      userMessage.includes('ecommerce') ||
+      userMessage.includes('blog') ||
+      userMessage.includes('landing') ||
+      userMessage.includes('dashboard') ||
+      userMessage.includes('admin') ||
+      userMessage.includes('restaurant') ||
+      userMessage.includes('business') ||
+      userMessage.includes('personal') ||
+      userMessage.includes('company') ||
+      userMessage.includes('startup') ||
+      userMessage.includes('agency') ||
+      userMessage.includes('store') ||
+      userMessage.includes('shop') ||
+      userMessage.includes('service') ||
+      userMessage.includes('product') ||
+      userMessage.includes('brand') ||
+      userMessage.includes('theme') ||
+      userMessage.includes('color') ||
+      userMessage.includes('style') ||
+      userMessage.includes('feature') ||
+      userMessage.includes('section') ||
+      userMessage.includes('page') ||
+      userMessage.includes('component')
+    );
+
+    // Check for vague patterns
+    for (const pattern of vaguePatterns) {
+      if (pattern.test(userMessage.trim())) {
+        return {
+          isValid: false,
+          reason: "Request is too vague. Please provide more specific details about what type of website you want to create.",
+          suggestions: [
+            "What type of website? (portfolio, ecommerce, blog, landing page, etc.)",
+            "Who is the target audience?",
+            "What features do you need?",
+            "What's the purpose of the website?",
+            "Any specific design preferences or colors?"
+          ]
+        };
+      }
+    }
+
+    // Check for random patterns
+    for (const pattern of randomPatterns) {
+      if (pattern.test(userMessage.trim())) {
+        return {
+          isValid: false,
+          reason: "Request is unclear. Please provide more context about what you want to build.",
+          suggestions: [
+            "What kind of website do you need?",
+            "What's the main purpose?",
+            "Who will use this website?",
+            "What features are important to you?",
+            "Any specific industry or theme?"
+          ]
+        };
+      }
+    }
+
+    // Check for lack of specific context
+    if (!hasSpecificContext && userMessage.length < 50) {
+      return {
+        isValid: false,
+        reason: "Request needs more context. Please provide specific details about the website you want to create.",
+        suggestions: [
+          "What type of business or purpose?",
+          "What features do you need?",
+          "Any specific design style?",
+          "Who is your target audience?",
+          "What should the website accomplish?"
+        ]
+      };
+    }
+
+    return { isValid: true };
+  }
 
   private loadAgentPromptAndTools(): void {
     if (this.agentPrompt && this.toolsConfig) {
