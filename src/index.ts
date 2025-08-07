@@ -71,16 +71,6 @@ class PrettyCLI {
       });
 
     program
-      .command("memory")
-      .description("Manage project memory")
-      .option("-i, --index", "Index project into memory")
-      .option("-s, --stats", "Show memory statistics")
-      .option("-c, --clear", "Clear project memory")
-      .action(async (options) => {
-        await this.manageProjectMemory(options);
-      });
-
-    program
       .command("execute")
       .description("Execute LLM response and perform file operations")
       .argument("<response>", "LLM response with file operations")
@@ -355,14 +345,6 @@ class PrettyCLI {
       `Context Paths: ${contextPaths.length > 0 ? contextPaths.join(", ") : "None"}`
     );
     console.log();
-  }
-
-  private async manageProjectMemory(_options: any): Promise<void> {
-    console.log(
-      chalk.yellow(
-        "Project memory functionality has been removed. Use direct file operations instead."
-      )
-    );
   }
 
   private async executeLLMResponse(response: string): Promise<void> {
