@@ -1,0 +1,14 @@
+{
+  "apiKey": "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",
+  "model": "claude-sonnet-4-20250514",
+  "maxTokens": 4000,
+  "contextPaths": [
+    "package.json",
+    ".prettyrc",
+    "tsconfig.json",
+    "src/**/*.ts",
+    "src/**/*.js"
+  ],
+  "dataDirectory": "/Users/moganesanm/Desktop/pretty-cli/.pretty-cli",
+  "debug": false
+}
