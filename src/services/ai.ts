@@ -440,6 +440,10 @@ export class AIService {
           result = await this.toolsService.getImage({ ...toolInput, toolCallId });
           break;
 
+        case "pretty-check-file":
+          result = await this.toolsService.checkFileExists({ ...toolInput, toolCallId });
+          break;
+
         default:
           console.log(`⚠️  Unknown tool: ${toolName}`);
           result = {
@@ -645,6 +649,20 @@ export class AIService {
             }
           },
           "required": ["query"]
+        }
+      },
+      {
+        "name": "pretty-check-file",
+        "description": "Check if a file exists and return its content. Use this before writing files to avoid overwriting existing content.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "file_path": {
+              "type": "string",
+              "description": "Path to the file to check"
+            }
+          },
+          "required": ["file_path"]
         }
       }
     ];
