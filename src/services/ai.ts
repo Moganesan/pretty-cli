@@ -27,6 +27,8 @@ export class AIService {
   private readonly MAX_TOOL_CALLS = 20;
   private readonly MAX_EXECUTION_TIME = 300000; // 5 minutes
   private readonly MAX_RETRIES = 3;
+  private readonly RATE_LIMIT_RETRIES = 5;
+  private readonly BASE_DELAY = 1000; // 1 second base delay
 
   private anthropic: Anthropic;
 
@@ -146,6 +148,18 @@ export class AIService {
     }
   }
 
+  private async addRateLimitDelay(): Promise<void> {
+    // Add a small delay between API calls to prevent rate limiting
+    const delay = 500; // 500ms delay
+    await new Promise(resolve => {
+      const start = Date.now();
+      while (Date.now() - start < delay) {
+        // Busy wait
+      }
+      resolve(undefined);
+    });
+  }
+
   private async handleConversationLoop(
     state: {
       messages: any[];
@@ -185,20 +199,20 @@ export class AIService {
         max_tokens: this.maxTokens,
         temperature: 1,
         tools: tools,
+        system: systemPrompt, // Always include system prompt
         messages: state.messages,
       };
 
-      // Only include system prompt for the initial call
-      let systemPromptSent = false;
       if (state.isInitialCall) {
-        apiCallParams.system = systemPrompt;
         state.isInitialCall = false; // Mark that we've made the initial call
-        systemPromptSent = true;
         console.log("🔧 Making initial API call with system prompt");
       } else {
-        console.log("🔧 Making API call without system prompt (tool result follow-up)");
+        console.log("🔧 Making API call with system prompt (tool result follow-up)");
       }
 
+      // Add delay to prevent rate limiting
+      await this.addRateLimitDelay();
+      
       // Make API call
       const response = await this.anthropic.messages.create(apiCallParams);
 
@@ -207,7 +221,7 @@ export class AIService {
       state.totalOutputTokens += response.usage?.output_tokens || 0;
 
       // Log the response
-      await this.logResponse(response, "Conversation step", [], systemPromptSent);
+      await this.logResponse(response, "Conversation step", [], true); // System prompt is always sent
 
       // Check if there are tool calls
       const toolUseBlocks = response.content.filter((block: any) => block.type === 'tool_use');
@@ -252,10 +266,30 @@ export class AIService {
           content: response.content[0]?.type === "text" ? response.content[0].text : "",
         };
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error in conversation loop:", error);
       
-      // Retry logic for transient errors
+      // Check if it's a rate limit error
+      const isRateLimitError = error.message && error.message.includes('rate_limit_error');
+      
+      if (isRateLimitError && state.retryCount < this.RATE_LIMIT_RETRIES) {
+        const delay = this.BASE_DELAY * Math.pow(2, state.retryCount); // Exponential backoff
+        console.log(`🔄 Rate limit hit. Waiting ${delay}ms before retry... (${state.retryCount + 1}/${this.RATE_LIMIT_RETRIES})`);
+        state.retryCount++;
+        
+        // Wait with exponential backoff
+        await new Promise(resolve => {
+          const start = Date.now();
+          while (Date.now() - start < delay) {
+            // Busy wait
+          }
+          resolve(undefined);
+        });
+        
+        return await this.handleConversationLoop(state, systemPrompt, tools);
+      }
+      
+      // Regular retry logic for other errors
       if (state.retryCount < this.MAX_RETRIES) {
         console.log(`🔄 Retrying... (${state.retryCount + 1}/${this.MAX_RETRIES})`);
         state.retryCount++;
