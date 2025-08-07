@@ -196,72 +196,80 @@ export class ToolsService {
     ];
   }
 
-  async readFile(params: { path: string; toolCallId?: string }): Promise<ToolResult> {
+  async readFile(params: {
+    path?: string;
+    file_path?: string;
+    toolCallId?: string;
+  }): Promise<ToolResult> {
     try {
+      // Handle both 'path' and 'file_path' parameters
+      const filePath = params.file_path || params.path;
+      if (!filePath) {
+        return {
+          content: `Error: No file path provided`,
+        };
+      }
+
       // Security check: Validate path is within working directory
-      const safePath = this.getSafePath(params.path);
+      const safePath = this.getSafePath(filePath);
       if (!safePath) {
         return {
-          toolCallId: params.toolCallId || "",
           content: `Security error: Path outside working directory not allowed`,
-          isError: true,
         };
       }
 
       if (!existsSync(safePath)) {
         return {
-          toolCallId: params.toolCallId || "",
-          content: `File not found: ${params.path}`,
-          isError: true,
+          content: `File not found: ${filePath}`,
         };
       }
 
       const stats = await stat(safePath);
       if (!stats.isFile()) {
         return {
-          toolCallId: params.toolCallId || "",
-          content: `Path is not a file: ${params.path}`,
-          isError: true,
+          content: `Path is not a file: ${filePath}`,
         };
       }
 
       const content = await readFile(safePath, "utf-8");
       return {
-        toolCallId: params.toolCallId || "",
-        content: `File: ${params.path}\n\n${content}`,
-        isError: false,
+        content: `File: ${filePath}\n\n${content}`,
       };
     } catch (error) {
       try {
-        ErrorUtils.handleFileSystemError(error, params.path);
+        const filePath = params.file_path || params.path || "unknown";
+        ErrorUtils.handleFileSystemError(error, filePath);
       } catch (domError: any) {
         return {
-          toolCallId: params.toolCallId || "",
           content: `Error reading file: ${domError.message}`,
-          isError: true,
         };
       }
       return {
-        toolCallId: params.toolCallId || "",
         content: `Error reading file: ${error}`,
-        isError: true,
       };
     }
   }
 
   async writeFile(params: {
-    path: string;
+    path?: string;
+    file_path?: string;
     content: string;
     toolCallId?: string;
   }): Promise<ToolResult> {
     try {
+      // Handle both 'path' and 'file_path' parameters
+      const filePath = params.file_path || params.path;
+      if (!filePath) {
+        return {
+          content: `Error: No file path provided`,
+        };
+      }
+
       // Security check: Validate path is within working directory
-      const safePath = this.getSafePath(params.path);
+      const safePath = this.getSafePath(filePath);
       if (!safePath) {
         return {
-          toolCallId: params.toolCallId || "",
           content: `Security error: Path outside working directory not allowed`,
-          isError: true,
         };
       }
 
@@ -273,31 +281,28 @@ export class ToolsService {
       // Write new content
       await writeFile(safePath, params.content, "utf-8");
       return {
-        toolCallId: params.toolCallId || "",
-        content: `File written successfully: ${params.path}`,
-        isError: false,
+        content: `File written successfully: ${filePath}`,
       };
     } catch (error) {
       try {
-        ErrorUtils.handleFileSystemError(error, params.path);
+        const filePath = params.file_path || params.path || "unknown";
+        ErrorUtils.handleFileSystemError(error, filePath);
       } catch (domError: any) {
         return {
-          toolCallId: params.toolCallId || "",
           content: `Error writing file: ${domError.message}`,
-          isError: true,
         };
       }
       return {
-        toolCallId: params.toolCallId || "",
         content: `Error writing file: ${error}`,
-        isError: true,
       };
     }
   }
 
   async moveFile(params: {
-    source: string;
-    destination: string;
+    source?: string;
+    destination?: string;
+    original_file_path?: string;
+    new_file_path?: string;
     toolCallId?: string;
   }): Promise<ToolResult> {
     try {
@@ -306,20 +311,19 @@ export class ToolsService {
       const destPath = path.resolve(this.workingDir, params.destination);
 
       // Security check: Ensure paths are within working directory
-      if (!sourcePath.startsWith(this.workingDir) || !destPath.startsWith(this.workingDir)) {
+      if (
+        !sourcePath.startsWith(this.workingDir) ||
+        !destPath.startsWith(this.workingDir)
+      ) {
         return {
-          toolCallId: params.toolCallId || "",
           content: `Security error: Path outside working directory not allowed`,
-          isError: true,
         };
       }
 
       // Check if source file exists
       if (!existsSync(sourcePath)) {
         return {
-          toolCallId: params.toolCallId || "",
           content: `Source file not found: ${params.source}`,
-          isError: true,
         };
       }
 
@@ -327,9 +331,7 @@ export class ToolsService {
       const sourceStats = await stat(sourcePath);
       if (!sourceStats.isFile()) {
         return {
-          toolCallId: params.toolCallId || "",
           content: `Source is not a file: ${params.source}`,
-          isError: true,
         };
       }
 
@@ -341,24 +343,18 @@ export class ToolsService {
       await rename(sourcePath, destPath);
 
       return {
-        toolCallId: params.toolCallId || "",
         content: `File moved successfully from ${params.source} to ${params.destination}`,
-        isError: false,
       };
     } catch (error) {
       try {
         ErrorUtils.handleFileSystemError(error, params.source);
       } catch (domError: any) {
         return {
-          toolCallId: params.toolCallId || "",
           content: `Error moving file: ${domError.message}`,
-          isError: true,
         };
       }
       return {
-        toolCallId: params.toolCallId || "",
         content: `Error moving file: ${error}`,
-        isError: true,
       };
     }
   }
@@ -372,18 +368,14 @@ export class ToolsService {
 
       if (!existsSync(dirPath)) {
         return {
-          toolCallId: "",
           content: `Directory not found: ${params.path}`,
-          isError: true,
         };
       }
 
       const stats = await stat(dirPath);
       if (!stats.isDirectory()) {
         return {
-          toolCallId: "",
           content: `Path is not a directory: ${params.path}`,
-          isError: true,
         };
       }
 
@@ -405,33 +397,31 @@ export class ToolsService {
         .join("\n");
 
       return {
-        toolCallId: "",
         content: `Files in ${params.path}:\n${fileList}`,
-        isError: false,
       };
     } catch (error) {
       try {
         ErrorUtils.handleFileSystemError(error, params.path);
       } catch (domError: any) {
         return {
-          toolCallId: "",
           content: `Error listing files: ${domError.message}`,
-          isError: true,
         };
       }
       return {
-        toolCallId: "",
         content: `Error listing files: ${error}`,
-        isError: true,
       };
     }
   }
 
   async searchFiles(params: {
-    pattern: string;
+    query?: string;
+    pattern?: string;
     directory?: string;
     extensions?: string[];
     searchContent?: boolean;
+    include_pattern?: string;
+    exclude_pattern?: string;
+    case_sensitive?: boolean;
     toolCallId?: string;
   }): Promise<ToolResult> {
     try {
@@ -441,7 +431,13 @@ export class ToolsService {
 
       const extensions = params.extensions || [];
       const searchContent = params.searchContent || false;
-      const pattern = params.pattern;
+      const pattern = params.query || params.pattern || "";
+      
+      if (!pattern) {
+        return {
+          content: "Error: No search pattern provided",
+        };
+      }
 
       const resultFiles: string[] = [];
 
@@ -449,7 +445,7 @@ export class ToolsService {
       const searchDirectory = async (dirPath: string): Promise<void> => {
         try {
           const entries = await readdir(dirPath, { withFileTypes: true });
-          
+
           for (const entry of entries) {
             const fullPath = path.join(dirPath, entry.name);
 
@@ -470,11 +466,26 @@ export class ToolsService {
               if (extensions.length === 0 || extensions.includes(ext)) {
                 let shouldInclude = false;
 
+                // Check include/exclude patterns
+                const relativePath = path.relative(this.workingDir, fullPath);
+                
+                // Apply include pattern if specified
+                if (params.include_pattern && !relativePath.match(new RegExp(params.include_pattern))) {
+                  continue;
+                }
+                
+                // Apply exclude pattern if specified
+                if (params.exclude_pattern && relativePath.match(new RegExp(params.exclude_pattern))) {
+                  continue;
+                }
+
                 if (searchContent) {
                   // Search within file content
                   try {
                     const content = await readFile(fullPath, "utf-8");
-                    if (content.includes(pattern)) {
+                    const searchPattern = params.case_sensitive ? pattern : pattern.toLowerCase();
+                    const searchContent = params.case_sensitive ? content : content.toLowerCase();
+                    if (searchContent.includes(searchPattern)) {
                       shouldInclude = true;
                     }
                   } catch {
@@ -483,15 +494,14 @@ export class ToolsService {
                   }
                 } else {
                   // Search by filename pattern
-                  if (
-                    entry.name.toLowerCase().includes(pattern.toLowerCase())
-                  ) {
+                  const fileName = params.case_sensitive ? entry.name : entry.name.toLowerCase();
+                  const searchPattern = params.case_sensitive ? pattern : pattern.toLowerCase();
+                  if (fileName.includes(searchPattern)) {
                     shouldInclude = true;
                   }
                 }
 
                 if (shouldInclude) {
-                  const relativePath = path.relative(this.workingDir, fullPath);
                   resultFiles.push(relativePath);
                 }
               }
@@ -513,15 +523,11 @@ export class ToolsService {
         extensions.length > 0 ? ` (${extensions.join(", ")} files only)` : "";
 
       return {
-        toolCallId: params.toolCallId || "",
         content: `Found ${resultFiles.length} files matching "${pattern}" in ${searchType}${extensionFilter}:\n${resultFiles.join("\n")}`,
-        isError: false,
       };
     } catch (error) {
       return {
-        toolCallId: params.toolCallId || "",
         content: `Error searching files: ${error}`,
-        isError: true,
       };
     }
   }
@@ -545,15 +551,11 @@ export class ToolsService {
       if (stderr) output += `\nSTDERR:\n${stderr}`;
 
       return {
-        toolCallId: "",
         content: `Command executed: ${params.command}\n\n${output}`,
-        isError: false,
       };
     } catch (error) {
       return {
-        toolCallId: "",
         content: `Error executing command: ${error}`,
-        isError: true,
       };
     }
   }
@@ -653,10 +655,8 @@ export class ToolsService {
       );
 
       if (!response.ok) {
-        return {
-          toolCallId: params.toolCallId || "",
-          content: `Error fetching images: ${response.status} ${response.statusText}`,
-          isError: true,
+        return { 
+          content: `Error fetching images: ${response.status} ${response.statusText}` 
         };
       }
 
@@ -664,10 +664,8 @@ export class ToolsService {
       const images = data.results || [];
 
       if (images.length === 0) {
-        return {
-          toolCallId: params.toolCallId || "",
-          content: `No images found for query: "${params.query}"`,
-          isError: false,
+        return { 
+          content: `No images found for query: "${params.query}"` 
         };
       }
 
@@ -690,20 +688,19 @@ export class ToolsService {
         .join("\n")}`;
 
       return {
-        toolCallId: params.toolCallId || "",
         content: resultText,
-        isError: false,
       };
     } catch (error: any) {
       return {
-        toolCallId: params.toolCallId || "",
         content: `Error fetching images: ${error.message}`,
-        isError: true,
       };
     }
   }
 
-  async deleteFile(params: { file_path: string; toolCallId?: string }): Promise<ToolResult> {
+  async deleteFile(params: {
+    file_path: string;
+    toolCallId?: string;
+  }): Promise<ToolResult> {
     try {
       // Validate path to prevent path traversal attacks
       const filePath = path.resolve(this.workingDir, params.file_path);
@@ -711,17 +708,13 @@ export class ToolsService {
       // Security check: Ensure path is within working directory
       if (!filePath.startsWith(this.workingDir)) {
         return {
-          toolCallId: params.toolCallId || "",
           content: `Security error: Path outside working directory not allowed`,
-          isError: true,
         };
       }
 
       if (!existsSync(filePath)) {
         return {
-          toolCallId: params.toolCallId || "",
           content: `File not found: ${params.file_path}`,
-          isError: true,
         };
       }
 
@@ -729,39 +722,39 @@ export class ToolsService {
       const fileStats = await stat(filePath);
       if (!fileStats.isFile()) {
         return {
-          toolCallId: params.toolCallId || "",
           content: `Cannot delete: ${params.file_path} is not a file`,
-          isError: true,
         };
       }
 
       // Additional safety check: Prevent deletion of critical files
       const fileName = path.basename(filePath);
-      const criticalFiles = ['package.json', 'package-lock.json', 'tsconfig.json', '.gitignore'];
+      const criticalFiles = [
+        "package.json",
+        "package-lock.json",
+        "tsconfig.json",
+        ".gitignore",
+      ];
       if (criticalFiles.includes(fileName)) {
         return {
-          toolCallId: params.toolCallId || "",
           content: `Safety error: Cannot delete critical file: ${fileName}`,
-          isError: true,
         };
       }
 
       await unlink(filePath);
       return {
-        toolCallId: params.toolCallId || "",
         content: `File deleted successfully: ${params.file_path}`,
-        isError: false,
       };
     } catch (error) {
       return {
-        toolCallId: params.toolCallId || "",
         content: `Error deleting file: ${error}`,
-        isError: true,
       };
     }
   }
 
-  async addDependency(params: { package: string; toolCallId?: string }): Promise<ToolResult> {
+  async addDependency(params: {
+    package: string;
+    toolCallId?: string;
+  }): Promise<ToolResult> {
     try {
       const { exec } = await import("child_process");
       const { promisify } = await import("util");
@@ -772,20 +765,19 @@ export class ToolsService {
       });
 
       return {
-        toolCallId: params.toolCallId || "",
         content: `Dependency added successfully: ${params.package}\n${result.stdout}`,
-        isError: false,
       };
     } catch (error: any) {
       return {
-        toolCallId: params.toolCallId || "",
         content: `Error adding dependency: ${error.message}`,
-        isError: true,
       };
     }
   }
 
-  async removeDependency(params: { package: string; toolCallId?: string }): Promise<ToolResult> {
+  async removeDependency(params: {
+    package: string;
+    toolCallId?: string;
+  }): Promise<ToolResult> {
     try {
       const { exec } = await import("child_process");
       const { promisify } = await import("util");
@@ -796,15 +788,11 @@ export class ToolsService {
       });
 
       return {
-        toolCallId: params.toolCallId || "",
         content: `Dependency removed successfully: ${params.package}\n${result.stdout}`,
-        isError: false,
       };
     } catch (error: any) {
       return {
-        toolCallId: params.toolCallId || "",
         content: `Error removing dependency: ${error.message}`,
-        isError: true,
       };
     }
   }
@@ -822,9 +810,7 @@ export class ToolsService {
 
       if (!existsSync(filePath)) {
         return {
-          toolCallId: params.toolCallId || "",
           content: `File not found: ${params.file_path}`,
-          isError: true,
         };
       }
 
@@ -847,15 +833,11 @@ export class ToolsService {
       await writeFile(filePath, newContent, "utf-8");
 
       return {
-        toolCallId: params.toolCallId || "",
         content: `Lines ${params.first_replaced_line}-${params.last_replaced_line} replaced successfully in ${params.file_path}`,
-        isError: false,
       };
     } catch (error) {
       return {
-        toolCallId: params.toolCallId || "",
         content: `Error replacing lines: ${error}`,
-        isError: true,
       };
     }
   }
