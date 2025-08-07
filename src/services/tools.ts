@@ -250,6 +250,31 @@ export class ToolsService {
     }
   }
 
+  async checkFileExists(params: {
+    file_path: string;
+    toolCallId?: string;
+  }): Promise<ToolResult> {
+    try {
+      const filePath = path.resolve(this.workingDir, params.file_path);
+      
+      if (existsSync(filePath)) {
+        const stats = await stat(filePath);
+        const content = await readFile(filePath, "utf-8");
+        return {
+          content: `File exists: ${params.file_path}\nSize: ${stats.size} bytes\nLast modified: ${stats.mtime}\n\nContent:\n${content}`,
+        };
+      } else {
+        return {
+          content: `File does not exist: ${params.file_path}`,
+        };
+      }
+    } catch (error) {
+      return {
+        content: `Error checking file: ${error}`,
+      };
+    }
+  }
+
   async writeFile(params: {
     path?: string;
     file_path?: string;
@@ -278,11 +303,21 @@ export class ToolsService {
       // Ensure directory exists
       await mkdir(dir, { recursive: true });
 
+      // Check if file already exists
+      const fileExists = existsSync(safePath);
+      
       // Write new content
       await writeFile(safePath, params.content, "utf-8");
-      return {
-        content: `File written successfully: ${filePath}`,
-      };
+      
+      if (fileExists) {
+        return {
+          content: `File updated successfully: ${filePath} (existing file was overwritten)`,
+        };
+      } else {
+        return {
+          content: `File created successfully: ${filePath}`,
+        };
+      }
     } catch (error) {
       try {
         const filePath = params.file_path || params.path || "unknown";
