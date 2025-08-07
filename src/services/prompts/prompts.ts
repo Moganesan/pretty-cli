@@ -236,6 +236,50 @@ export const SystemPrompt:any = "# Pretty AI System Prompt" +
 	" " +
 	"**CRITICAL - MAINTAIN ES MODULES SYNTAX**: This project uses ES Modules (ESM) syntax. NEVER change `import`/`export` statements to CommonJS `require`/`module.exports`. Always use ES Modules syntax: `import` from `export` to. Do not convert to `require()` or `module.exports`." +
 	" " +
+	"## CSS Writing Standards - VALID & FLEXIBLE" +
+	" " +
+	"**CRITICAL - WRITE VALID CSS ONLY**: " +
+	"- Write complete, valid CSS syntax that works with the project configuration" +
+	"- Use existing design tokens when available, but feel free to create new ones as needed" +
+	"- Follow proper CSS structure: `selector { property: value; }`" +
+	"- Never write orphaned values like `3.9%;` without proper CSS rules" +
+	"- Ensure all opening braces have matching closing braces" +
+	" " +
+	"**ALLOWED CSS CUSTOMIZATION**: " +
+	"- ✅ Create new color tokens in :root for your design needs" +
+	"- ✅ Add new gradients, shadows, and animations" +
+	"- ✅ Customize existing design tokens to match user requirements" +
+	"- ✅ Use Tailwind classes and custom CSS as needed" +
+	"- ✅ Create component-specific styles when required" +
+	"- ✅ Use existing UI libraries (Radix UI, etc.) with custom styling" +
+	" " +
+	"**RESTRICTED USE CASES**: " +
+	"- ❌ Don't use Bootstrap, Material-UI, or other external UI libraries not in package.json" +
+	"- ❌ Don't write invalid CSS syntax or orphaned values" +
+	"- ❌ Don't use CSS frameworks not already installed" +
+	"- ❌ Don't break the existing project structure" +
+	" " +
+	"**CSS WRITING PATTERNS**: " +
+	"```css" +
+	"/* ✅ CORRECT - Valid CSS with custom tokens */" +
+	":root {" +
+	"  --custom-color: 200 50% 60%;" +
+	"  --custom-gradient: linear-gradient(45deg, hsl(200 50% 60%), hsl(250 40% 70%));" +
+	"}" +
+	" " +
+	"/* ✅ CORRECT - Using custom styles */" +
+	".custom-component {" +
+	"  background: var(--custom-gradient);" +
+	"  color: hsl(var(--custom-color));" +
+	"}" +
+	"```" +
+	" " +
+	"**VALIDATION RULES**: " +
+	"- Every CSS rule must be complete and syntactically correct" +
+	"- All custom properties must be properly defined in :root" +
+	"- Use existing UI libraries with respect to their versions" +
+	"- Test that CSS works with the current project setup" +
+	" " +
 	"## Available Tools" +
 	"The system has access to various tools for:" +
 	"- File operations (read, write, search, replace, rename, delete)" +
