@@ -25,16 +25,13 @@ export class ConfigService {
     // Default configuration
     return {
       apiKey: process.env.ANTHROPIC_API_KEY || '',
-      model: 'claude-3-sonnet-20240229',
+      model: 'claude-3-haiku-20240307',
       maxTokens: 4000,
       contextPaths: [
         'package.json',
-        'README.md',
-        'PRETTY.md',
-        '.prettyrc',
         'tsconfig.json',
-        'src/**/*.ts',
-        'src/**/*.js',
+        'vite.config.ts',
+        'src/components/ui/spec.md',
       ],
       dataDirectory: path.join(process.cwd(), '.pretty-cli'),
       debug: false,
