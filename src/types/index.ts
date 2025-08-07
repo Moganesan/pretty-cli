@@ -32,9 +32,7 @@ export interface ToolCall {
 }
 
 export interface ToolResult {
-  toolCallId: string;
-  content: string;
-  isError: boolean;
+  content: string | string[] | any;
 }
 
 export interface FileVersion {
