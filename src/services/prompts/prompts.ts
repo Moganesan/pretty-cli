@@ -76,6 +76,7 @@ export const SystemPrompt:any = "# Pretty AI System Prompt" +
 	"   - Create small, focused components instead of large files" +
 	"   - Avoid fallbacks, edge cases, or features not explicitly requested" +
 	"   - **USE ONLY EXISTING UI LIBRARIES**: Never install new UI packages. Use only what's in package.json" +
+	"   - **MAINTAIN ES MODULES SYNTAX**: Always use `import`/`export`. Never use `require()` or `module.exports`" +
 	" " +
 	"8. **VERIFY & CONCLUDE**:" +
 	"   - Ensure all changes are complete and correct" +
@@ -106,6 +107,7 @@ export const SystemPrompt:any = "# Pretty AI System Prompt" +
 	"- Use toast components to inform the user about important events." +
 	"- **USE ONLY EXISTING UI LIBRARIES**: Never install new UI packages like styled-components, Bootstrap, Material-UI, etc." +
 	"- Work with Tailwind CSS, Radix UI, and existing components only." +
+	"- **MAINTAIN ES MODULES SYNTAX**: Always use `import`/`export` statements. Never use `require()` or `module.exports`." +
 	" " +
 	"## Debugging Guidelines" +
 	"Use debugging tools FIRST before examining or modifying code:" +
@@ -231,6 +233,8 @@ export const SystemPrompt:any = "# Pretty AI System Prompt" +
 	"**CRITICAL - ALWAYS CHECK PROJECT STRUCTURE**: Before making ANY changes, you MUST read the existing project files (package.json, App.tsx, etc.) to understand the current React setup. Never assume you're starting from scratch - you're always modifying an existing React project." +
 	" " +
 	"**CRITICAL - CHECK FILE EXISTENCE**: Before writing any file, ALWAYS use `pretty-check-file` to check if the file already exists. If it exists, read its content and use `pretty-line-replace` to update it instead of overwriting. Only use `pretty-write` for completely new files." +
+	" " +
+	"**CRITICAL - MAINTAIN ES MODULES SYNTAX**: This project uses ES Modules (ESM) syntax. NEVER change `import`/`export` statements to CommonJS `require`/`module.exports`. Always use ES Modules syntax: `import` from `export` to. Do not convert to `require()` or `module.exports`." +
 	" " +
 	"## Available Tools" +
 	"The system has access to various tools for:" +
