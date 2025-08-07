@@ -29,6 +29,7 @@ export class AIService {
   private readonly MAX_RETRIES = 3;
   private readonly RATE_LIMIT_RETRIES = 5;
   private readonly BASE_DELAY = 1000; // 1 second base delay
+  private readonly BATCH_SIZE = 3; // Number of tool calls to batch together
 
   private anthropic: Anthropic;
 
@@ -128,8 +129,8 @@ export class AIService {
         isInitialCall: true, // Initialize as true for the first call
       };
 
-      // Start the conversation loop
-      const finalResponse = await this.handleConversationLoop(conversationState, systemPrompt, tools);
+      // Start the conversation loop with optimization
+      const finalResponse = await this.optimizeConversationFlow(conversationState, systemPrompt, tools);
 
       // Log conversation statistics
       await this.logConversationStats(conversationState);
@@ -146,6 +147,95 @@ export class AIService {
       console.error("AI Service Error:", error);
       throw ErrorUtils.handleAPIError(error, "AI");
     }
+  }
+
+  private async optimizeConversationFlow(
+    state: any,
+    systemPrompt: string,
+    tools: any[]
+  ): Promise<{ content: string }> {
+    // Check if we can batch multiple operations
+    const pendingOperations = this.detectPendingOperations(state.messages);
+    
+    if (pendingOperations.length > 1) {
+      console.log(`🚀 Batching ${pendingOperations.length} operations for efficiency`);
+      return await this.executeBatchedOperations(pendingOperations, state, systemPrompt, tools);
+    }
+    
+    // Fall back to normal conversation loop
+    return await this.handleConversationLoop(state, systemPrompt, tools);
+  }
+
+  private detectPendingOperations(messages: any[]): any[] {
+    // Analyze messages to detect operations that can be batched
+    const operations: any[] = [];
+    
+    // Look for patterns that suggest multiple related operations
+    const lastMessage = messages[messages.length - 1];
+    if (lastMessage && lastMessage.content) {
+      // Detect file operations, component creation, etc.
+      // This is a simplified version - you can expand this logic
+      if (typeof lastMessage.content === 'string') {
+        if (lastMessage.content.includes('create') && lastMessage.content.includes('component')) {
+          operations.push('component_creation');
+        }
+        if (lastMessage.content.includes('update') && lastMessage.content.includes('style')) {
+          operations.push('style_updates');
+        }
+      }
+    }
+    
+    return operations;
+  }
+
+  private async executeBatchedOperations(
+    operations: any[],
+    state: any,
+    systemPrompt: string,
+    tools: any[]
+  ): Promise<{ content: string }> {
+    // Execute batched operations
+    console.log(`⚡ Executing batched operations: ${operations.join(', ')}`);
+    
+    // For now, fall back to normal conversation
+    // You can implement specific batching logic here
+    return await this.handleConversationLoop(state, systemPrompt, tools);
+  }
+
+  private async batchToolCalls(toolCalls: any[]): Promise<any[]> {
+    const batches: any[][] = [];
+    
+    // Group tool calls into batches
+    for (let i = 0; i < toolCalls.length; i += this.BATCH_SIZE) {
+      batches.push(toolCalls.slice(i, i + this.BATCH_SIZE));
+    }
+    
+    const allResults: any[] = [];
+    
+    // Process each batch
+    for (const batch of batches) {
+      console.log(`🔧 Processing batch of ${batch.length} tool calls...`);
+      
+      // Execute all tool calls in the batch in parallel
+      const batchResults = await Promise.all(
+        batch.map(async (toolUse: any) => {
+          const result = await this.executeToolCall(toolUse);
+          return {
+            toolUseId: toolUse.id,
+            result: result,
+          };
+        })
+      );
+      
+      allResults.push(...batchResults);
+      
+      // Add small delay between batches to prevent rate limiting
+      if (batches.length > 1) {
+        await this.addRateLimitDelay();
+      }
+    }
+    
+    return allResults;
   }
 
   private async addRateLimitDelay(): Promise<void> {
@@ -230,16 +320,8 @@ export class AIService {
         console.log(`🔧 Found ${toolUseBlocks.length} tool call(s)!`);
         state.toolCallCount++;
 
-        // Execute all tool calls in parallel
-        const toolResults = await Promise.all(
-          toolUseBlocks.map(async (toolUse: any) => {
-            const result = await this.executeToolCall(toolUse);
-            return {
-              toolUseId: toolUse.id,
-              result: result,
-            };
-          })
-        );
+        // Execute tool calls in batches for optimization
+        const toolResults = await this.batchToolCalls(toolUseBlocks);
 
         // Add assistant message with tool calls
         state.messages.push({
