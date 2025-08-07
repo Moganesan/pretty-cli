@@ -172,9 +172,7 @@ export class AIService {
       'claude-3-5-opus-20241022': 8192,
       
       // Claude 4 models (higher limits)
-      'claude-4-sonnet-20241120': 20000,
-      'claude-4-haiku-20241120': 20000,
-      'claude-4-opus-20241120': 20000,
+      "claude-sonnet-4-20250514": 20000,
       
       // Legacy models
       'claude-2.1': 4096,
