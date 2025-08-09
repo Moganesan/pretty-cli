@@ -16,14 +16,15 @@ export class ConfigService {
     try {
       if (existsSync(this.configPath)) {
         const configData = syncReadFile(this.configPath, 'utf-8');
-        return JSON.parse(configData);
+        const parsedConfig = JSON.parse(configData);
+        return parsedConfig;
       }
     } catch (error) {
       console.warn('Error loading config, using defaults:', error);
     }
 
     // Default configuration
-    return {
+    const defaultConfig = {
       apiKey: process.env.ANTHROPIC_API_KEY || '',
       model: 'claude-sonnet-4-20250514',
       maxTokens: 8000,
@@ -36,6 +37,28 @@ export class ConfigService {
       dataDirectory: path.join(process.cwd(), '.pretty-cli'),
       debug: false,
     };
+
+    return defaultConfig;
+  }
+
+  // Method to initialize config file if it doesn't exist
+  async initializeConfigIfNeeded(): Promise<void> {
+    if (!existsSync(this.configPath) && this.config.apiKey) {
+      await this.saveConfig();
+    }
+  }
+
+  // Method to clear invalid API key
+  async clearApiKey(): Promise<void> {
+    this.config.apiKey = '';
+    await this.saveConfig();
+  }
+
+  // Method to check if API key is valid (basic validation)
+  isApiKeyValid(): boolean {
+    return typeof this.config.apiKey === 'string' && 
+           (this.config.apiKey.startsWith('sk-ant-api') || 
+            this.config.apiKey.startsWith('sk-ant-'));
   }
 
   async saveConfig(): Promise<void> {

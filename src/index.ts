@@ -14,7 +14,7 @@ import path from "path";
 
 class PrettyCLI {
   private config: ConfigService;
-  private ai: AIService;
+  private ai: AIService | null = null;
   private tools: ToolsService;
   private responseParser: ResponseParser;
   private currentSessionId: string | null = null;
@@ -22,11 +22,6 @@ class PrettyCLI {
   constructor() {
     const dataDirectory = path.join(process.cwd(), ".pretty-cli");
     this.config = new ConfigService(dataDirectory);
-    this.ai = new AIService(
-      this.config.getApiKey(),
-      this.config.getModel(),
-      this.config.getMaxTokens()
-    );
     this.tools = new ToolsService(process.cwd());
     this.responseParser = new ResponseParser(this.tools);
 
@@ -34,6 +29,20 @@ class PrettyCLI {
     if (this.config.isDebug()) {
       logger.info("Debug mode enabled");
     }
+  }
+
+  private async ensureAIServiceInitialized(): Promise<void> {
+    if (!this.ai) {
+      this.ai = new AIService(
+        this.config.getApiKey(),
+        this.config.getModel(),
+        this.config.getMaxTokens()
+      );
+    }
+  }
+
+  private async ensureConfigInitialized(): Promise<void> {
+    await this.config.initializeConfigIfNeeded();
   }
 
   async init(): Promise<void> {
@@ -84,14 +93,22 @@ class PrettyCLI {
   private async startChat(sessionId?: string): Promise<void> {
     console.log(chalk.blue("🤖 Pretty CLI - Your AI Code Assistant\n"));
 
-    // Check API key
-    if (!this.config.getApiKey()) {
+    // Ensure config is initialized (this will create config.json if needed)
+    await this.ensureConfigInitialized();
+
+    // Check if API key exists and is valid
+    if (!this.config.getApiKey() || !this.config.isApiKeyValid()) {
+      if (this.config.getApiKey()) {
+        console.log(chalk.yellow('⚠️  Invalid API key detected. Clearing it...'));
+        await this.config.clearApiKey();
+      }
+      
       logger.error(
-        'No API key found. Please run "pretty config" to set up your API key.'
+        'No valid API key found. Please run "pretty config" to set up your API key.'
       );
       console.log(
         chalk.red(
-          '❌ No API key found. Please run "pretty config" to set up your API key.'
+          '❌ No valid API key found. Please run "pretty config" to set up your API key.'
         )
       );
       return;
@@ -139,13 +156,22 @@ class PrettyCLI {
   }
 
   private async runCommand(prompt: string, sessionId?: string): Promise<void> {
-    if (!this.config.getApiKey()) {
+    // Ensure config is initialized (this will create config.json if needed)
+    await this.ensureConfigInitialized();
+    
+    // Check if API key exists and is valid
+    if (!this.config.getApiKey() || !this.config.isApiKeyValid()) {
+      if (this.config.getApiKey()) {
+        console.log(chalk.yellow('⚠️  Invalid API key detected. Clearing it...'));
+        await this.config.clearApiKey();
+      }
+      
       logger.error(
-        'No API key found. Please run "pretty config" to set up your API key.'
+        'No valid API key found. Please run "pretty config" to set up your API key.'
       );
       console.log(
         chalk.red(
-          '❌ No API key found. Please run "pretty config" to set up your API key.'
+          '❌ No valid API key found. Please run "pretty config" to set up your API key.'
         )
       );
       return;
@@ -160,6 +186,9 @@ class PrettyCLI {
     logger.info(`Processing message: ${message}`);
 
     try {
+      // Ensure AIService is initialized
+      await this.ensureAIServiceInitialized();
+
       // Get context files with progress
       const contextFiles = await ProgressUtils.withSpinner(
         "Loading context files...",
@@ -176,7 +205,7 @@ class PrettyCLI {
           updateProgress(50, "Processing request...");
 
           // Generate response
-          const result = await this.ai.generateResponse(message, contextFiles);
+          const result = await this.ai!.generateResponse(message, contextFiles);
 
           updateProgress(100, "Response generated");
           return result;
