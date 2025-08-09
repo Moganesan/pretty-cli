@@ -25,8 +25,8 @@ export class ConfigService {
     // Default configuration
     return {
       apiKey: process.env.ANTHROPIC_API_KEY || '',
-      model: 'claude-3-5-haiku-20241022',
-      maxTokens: 4000,
+      model: 'claude-sonnet-4-20250514',
+      maxTokens: 8000,
       contextPaths: [
         'package.json',
         'tsconfig.json',
