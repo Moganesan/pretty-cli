@@ -15,6 +15,7 @@ import { promisify } from "util";
 import { Tool, ToolResult } from "../types/index.js";
 import { ErrorUtils } from "../utils/errors.js";
 import fetch from "node-fetch";
+import { tools as toolDefinitions } from "./prompts/tools.js";
 
 const execAsync = promisify(exec);
 
@@ -40,170 +41,39 @@ export class ToolsService {
     return resolvedPath;
   }
 
+  private getToolExecutor(toolName: string): (params: any) => Promise<ToolResult> {
+    const executors: Record<string, (params: any) => Promise<ToolResult>> = {
+      "pretty-view": this.readFile.bind(this),
+      "pretty-write": this.writeFile.bind(this),
+      "pretty-rename": this.moveFile.bind(this),
+      "pretty-search-files": this.searchFiles.bind(this),
+      "pretty-line-replace": this.replaceLines.bind(this),
+      "pretty-delete": this.deleteFile.bind(this),
+      "pretty-check-file": this.checkFileExists.bind(this),
+      "pretty-add-dependency": this.addDependency.bind(this),
+      "pretty-remove-dependency": this.removeDependency.bind(this),
+      "pretty-get-image": this.getImage.bind(this),
+    };
+    
+    return executors[toolName] || (() => Promise.resolve({ content: `Tool ${toolName} not implemented` }));
+  }
+
   getTools(): Tool[] {
-    return [
-      {
-        name: "read_file",
-        description: "Read the contents of a file",
-        parameters: {
-          type: "object",
-          properties: {
-            path: {
-              type: "string",
-              description: "Path to the file to read",
-            },
-          },
-          required: ["path"],
-        },
-        execute: this.readFile.bind(this),
-      },
-      {
-        name: "write_file",
-        description: "Write or update a file",
-        parameters: {
-          type: "object",
-          properties: {
-            path: {
-              type: "string",
-              description: "Path to the file to write",
-            },
-            content: {
-              type: "string",
-              description: "Content to write to the file",
-            },
-            sessionId: {
-              type: "string",
-              description: "Session ID for tracking changes",
-            },
-          },
-          required: ["path", "content", "sessionId"],
-        },
-        execute: this.writeFile.bind(this),
-      },
-      {
-        name: "move_file",
-        description: "Move a file from one location to another",
-        parameters: {
-          type: "object",
-          properties: {
-            source: {
-              type: "string",
-              description: "Source file path",
-            },
-            destination: {
-              type: "string",
-              description: "Destination file path",
-            },
-            sessionId: {
-              type: "string",
-              description: "Session ID for tracking changes",
-            },
-          },
-          required: ["source", "destination", "sessionId"],
-        },
-        execute: this.moveFile.bind(this),
-      },
-      {
-        name: "list_files",
-        description: "List files in a directory",
-        parameters: {
-          type: "object",
-          properties: {
-            path: {
-              type: "string",
-              description: "Path to the directory to list",
-            },
-            pattern: {
-              type: "string",
-              description: "File pattern to match (optional)",
-            },
-          },
-          required: ["path"],
-        },
-        execute: this.listFiles.bind(this),
-      },
-      {
-        name: "search_files",
-        description: "Search for files by pattern or content",
-        parameters: {
-          type: "object",
-          properties: {
-            pattern: {
-              type: "string",
-              description: "Pattern to search for in filenames or content",
-            },
-            directory: {
-              type: "string",
-              description: "Directory to search in (optional)",
-            },
-            extensions: {
-              type: "array",
-              items: {
-                type: "string",
-              },
-              description:
-                "File extensions to include (e.g., ['.js', '.ts', '.md'])",
-            },
-            searchContent: {
-              type: "boolean",
-              description:
-                "Search within file content instead of filename (default: false)",
-            },
-          },
-          required: ["pattern"],
-        },
-        execute: this.searchFiles.bind(this),
-      },
-      {
-        name: "run_command",
-        description: "Execute a shell command",
-        parameters: {
-          type: "object",
-          properties: {
-            command: {
-              type: "string",
-              description: "Command to execute",
-            },
-            cwd: {
-              type: "string",
-              description: "Working directory (optional)",
-            },
-          },
-          required: ["command"],
-        },
-        execute: this.runCommand.bind(this),
-      },
-      {
-        name: "get_image",
-        description:
-          "Get related images from Unsplash API based on user prompt",
-        parameters: {
-          type: "object",
-          properties: {
-            query: {
-              type: "string",
-              description: "Search query for finding related images",
-            },
-            count: {
-              type: "number",
-              description: "Number of images to return (1-10)",
-            },
-          },
-          required: ["query"],
-        },
-        execute: this.getImage.bind(this),
-      },
-    ];
+    return toolDefinitions.map(definition => ({
+      name: definition.name,
+      description: definition.description,
+      parameters: definition.input_schema,
+      execute: this.getToolExecutor(definition.name),
+    }));
   }
 
   async readFile(params: {
-    path?: string;
-    file_path?: string;
+    file_path: string;
+    lines?: string;
     toolCallId?: string;
   }): Promise<ToolResult> {
     try {
-      // Handle both 'path' and 'file_path' parameters
-      const filePath = params.file_path || params.path;
+      const filePath = params.file_path;
       if (!filePath) {
         return {
           content: `Error: No file path provided`,
@@ -237,7 +107,7 @@ export class ToolsService {
       };
     } catch (error) {
       try {
-        const filePath = params.file_path || params.path || "unknown";
+        const filePath = params.file_path || "unknown";
         ErrorUtils.handleFileSystemError(error, filePath);
       } catch (domError: any) {
         return {
@@ -276,14 +146,12 @@ export class ToolsService {
   }
 
   async writeFile(params: {
-    path?: string;
-    file_path?: string;
+    file_path: string;
     content: string;
     toolCallId?: string;
   }): Promise<ToolResult> {
     try {
-      // Handle both 'path' and 'file_path' parameters
-      const filePath = params.file_path || params.path;
+      const filePath = params.file_path;
       if (!filePath) {
         return {
           content: `Error: No file path provided`,
@@ -320,7 +188,7 @@ export class ToolsService {
       }
     } catch (error) {
       try {
-        const filePath = params.file_path || params.path || "unknown";
+        const filePath = params.file_path || "unknown";
         ErrorUtils.handleFileSystemError(error, filePath);
       } catch (domError: any) {
         return {
@@ -334,16 +202,13 @@ export class ToolsService {
   }
 
   async moveFile(params: {
-    source?: string;
-    destination?: string;
-    original_file_path?: string;
-    new_file_path?: string;
+    original_file_path: string;
+    new_file_path: string;
     toolCallId?: string;
   }): Promise<ToolResult> {
     try {
-      // Handle both parameter naming conventions
-      const source = params.original_file_path || params.source;
-      const destination = params.new_file_path || params.destination;
+      const source = params.original_file_path;
+      const destination = params.new_file_path;
       
       if (!source || !destination) {
         return {
@@ -392,7 +257,7 @@ export class ToolsService {
       };
     } catch (error) {
       try {
-        const source = params.original_file_path || params.source || "unknown";
+        const source = params.original_file_path || "unknown";
         ErrorUtils.handleFileSystemError(error, source);
       } catch (domError: any) {
         return {
@@ -460,23 +325,15 @@ export class ToolsService {
   }
 
   async searchFiles(params: {
-    query?: string;
-    pattern?: string;
-    directory?: string;
-    extensions?: string[];
-    searchContent?: boolean;
+    query: string;
     include_pattern?: string;
     exclude_pattern?: string;
     case_sensitive?: boolean;
     toolCallId?: string;
   }): Promise<ToolResult> {
     try {
-      const searchDir = params.directory
-        ? path.resolve(this.workingDir, params.directory)
-        : this.workingDir;
-
-      const extensions = params.extensions || [];
-      const pattern = params.query || params.pattern || "";
+      const searchDir = this.workingDir;
+      const pattern = params.query;
       
       if (!pattern) {
         return {
@@ -507,10 +364,8 @@ export class ToolsService {
               }
               await searchDirectory(fullPath); // Recurse into subdirectories
             } else {
-              const ext = path.extname(entry.name);
-
-              // Check if file extension matches (if extensions are specified)
-              if (extensions.length === 0 || extensions.includes(ext)) {
+              // Check all files (no extension filtering)
+              {
                 let shouldInclude = false;
                 const matchDetails: { line?: number; context?: string } = {};
 
