@@ -277,6 +277,13 @@ export const SystemPrompt:any = "# Pretty AI System Prompt" +
 	" " +
 	"**CRITICAL - MAINTAIN ES MODULES SYNTAX**: This project uses ES Modules (ESM) syntax. NEVER change `import`/`export` statements to CommonJS `require`/`module.exports`. Always use ES Modules syntax: `import` from `export` to. Do not convert to `require()` or `module.exports`." +
 	" " +
+	"**CRITICAL - USE PATH ALIASES**: This project is configured with TypeScript path aliases. ALWAYS use the `@/` alias for imports from the `src/` directory instead of relative paths. For example:" +
+	"- ✅ Use: `import { Button } from '@/components/ui/button'`" +
+	"- ❌ Don't use: `import { Button } from '../../components/ui/button'`" +
+	"- ✅ Use: `import { utils } from '@/utils/helpers'`" +
+	"- ❌ Don't use: `import { utils } from '../utils/helpers'`" +
+	"This makes imports cleaner and more maintainable." +
+	" " +
 	"## CSS Writing Standards - VALID & FLEXIBLE" +
 	" " +
 	"**CRITICAL - WRITE VALID CSS ONLY**: " +
