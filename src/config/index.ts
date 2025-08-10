@@ -26,7 +26,7 @@ export class ConfigService {
     // Default configuration
     const defaultConfig = {
       apiKey: process.env.ANTHROPIC_API_KEY || '',
-      model: 'claude-sonnet-4-20250514',
+      model: 'claude-3-5-haiku-20241022',
       maxTokens: 8000,
       contextPaths: [
         'package.json',
@@ -56,9 +56,11 @@ export class ConfigService {
 
   // Method to check if API key is valid (basic validation)
   isApiKeyValid(): boolean {
-    return typeof this.config.apiKey === 'string' && 
-           (this.config.apiKey.startsWith('sk-ant-api') || 
-            this.config.apiKey.startsWith('sk-ant-'));
+    return (
+      typeof this.config.apiKey === 'string' &&
+      (this.config.apiKey.startsWith('sk-ant-api') ||
+        this.config.apiKey.startsWith('sk-ant-'))
+    );
   }
 
   async saveConfig(): Promise<void> {
@@ -125,7 +127,9 @@ export class ConfigService {
   }
 
   async removeContextPath(contextPath: string): Promise<void> {
-    this.config.contextPaths = this.config.contextPaths.filter(path => path !== contextPath);
+    this.config.contextPaths = this.config.contextPaths.filter(
+      (path) => path !== contextPath,
+    );
     await this.saveConfig();
   }
-} 
+}
