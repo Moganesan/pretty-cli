@@ -53,6 +53,9 @@ export class ToolsService {
       "pretty-add-dependency": this.addDependency.bind(this),
       "pretty-remove-dependency": this.removeDependency.bind(this),
       "pretty-get-image": this.getImage.bind(this),
+      "pretty-run-command": this.runCommand.bind(this),
+      "pretty-list-directory": this.listFiles.bind(this),
+      "pretty-check-build": this.checkBuild.bind(this),
     };
     
     return executors[toolName] || (() => Promise.resolve({ content: `Tool ${toolName} not implemented` }));
@@ -270,9 +273,10 @@ export class ToolsService {
     }
   }
 
-  private async listFiles(params: {
+  async listFiles(params: {
     path: string;
     pattern?: string;
+    toolCallId?: string;
   }): Promise<ToolResult> {
     try {
       const dirPath = path.resolve(this.workingDir, params.path);
@@ -463,9 +467,11 @@ export class ToolsService {
     }
   }
 
-  private async runCommand(params: {
+  async runCommand(params: {
     command: string;
     cwd?: string;
+    toolCallId?: string;
+    retry_until_success?: boolean;
   }): Promise<ToolResult> {
     try {
       const workingDir = params.cwd
@@ -481,12 +487,179 @@ export class ToolsService {
       if (stdout) output += stdout;
       if (stderr) output += `\nSTDERR:\n${stderr}`;
 
+      // Check if there's stderr output (potential warnings or errors)
+      if (stderr && stderr.trim()) {
+        return {
+          content: `⚠️  Command executed with warnings/errors: ${params.command}\n\nSTDOUT:\n${stdout || '(no output)'}\n\nSTDERR:\n${stderr}\n\n⚠️  Please review the errors above and fix any issues.`,
+        };
+      }
+
       return {
-        content: `Command executed: ${params.command}\n\n${output}`,
+        content: `✅ Command executed successfully: ${params.command}\n\n${output}`,
       };
-    } catch (error) {
+    } catch (error: any) {
+      // Enhanced error handling with detailed information
+      let errorMessage = `❌ Command failed: ${params.command}\n\n`;
+      
+      if (error.code) {
+        errorMessage += `Exit Code: ${error.code}\n`;
+      }
+      
+      if (error.signal) {
+        errorMessage += `Signal: ${error.signal}\n`;
+      }
+      
+      if (error.stdout) {
+        errorMessage += `STDOUT:\n${error.stdout}\n`;
+      }
+      
+      if (error.stderr) {
+        errorMessage += `STDERR:\n${error.stderr}\n`;
+      }
+      
+      if (error.message) {
+        errorMessage += `Error Message: ${error.message}\n`;
+      }
+      
+      // Add specific guidance based on common error types
+      if (error.code === 1) {
+        errorMessage += `\n💡 This is a build/compilation error. Please:\n`;
+        errorMessage += `1. Check for syntax errors in the code\n`;
+        errorMessage += `2. Verify all imports are correct\n`;
+        errorMessage += `3. Ensure all required dependencies are installed\n`;
+        errorMessage += `4. Fix any TypeScript type errors\n`;
+      } else if (error.code === 127) {
+        errorMessage += `\n💡 Command not found. Please:\n`;
+        errorMessage += `1. Check if the command is installed\n`;
+        errorMessage += `2. Verify the command name is correct\n`;
+        errorMessage += `3. Ensure the command is in the PATH\n`;
+      } else if (error.signal === 'SIGTERM' || error.signal === 'SIGKILL') {
+        errorMessage += `\n💡 Command timed out or was killed. Please:\n`;
+        errorMessage += `1. Check if the command is hanging\n`;
+        errorMessage += `2. Try running a simpler version of the command\n`;
+        errorMessage += `3. Check system resources\n`;
+      }
+      
+      // If retry_until_success is enabled, provide specific guidance for LLM to fix and retry
+      if (params.retry_until_success) {
+        errorMessage += `\n🔄 **RETRY INSTRUCTIONS FOR LLM**:\n`;
+        errorMessage += `This command failed. Please:\n`;
+        errorMessage += `1. **Analyze the error details** above\n`;
+        errorMessage += `2. **Identify the root cause** (missing files, syntax errors, etc.)\n`;
+        errorMessage += `3. **Fix the issues** using appropriate tools\n`;
+        errorMessage += `4. **Re-run this command** with the same parameters\n`;
+        errorMessage += `5. **Continue until success** - don't stop on first failure\n`;
+        errorMessage += `\n💡 **Common fixes to try**:\n`;
+        errorMessage += `- Create missing component files\n`;
+        errorMessage += `- Fix import paths and statements\n`;
+        errorMessage += `- Add missing dependencies\n`;
+        errorMessage += `- Fix TypeScript type errors\n`;
+        errorMessage += `- Resolve syntax errors\n`;
+      } else {
+        errorMessage += `\n🔄 Please fix the issues and try again.`;
+      }
+      
       return {
-        content: `Error executing command: ${error}`,
+        content: errorMessage,
+      };
+    }
+  }
+
+  async checkBuild(params: {
+    build_type: string;
+    toolCallId?: string;
+    retry_until_success?: boolean;
+  }): Promise<ToolResult> {
+    try {
+      let command: string;
+      let description: string;
+
+      switch (params.build_type) {
+        case "build":
+          command = "npm run build";
+          description = "Full build check";
+          break;
+        case "type-check":
+          command = "npx tsc --noEmit";
+          description = "TypeScript type checking";
+          break;
+        case "dev":
+          command = "npm run dev";
+          description = "Development server check";
+          break;
+        default:
+          return {
+            content: `❌ Invalid build type: ${params.build_type}. Valid options are: build, type-check, dev`,
+          };
+      }
+
+      const { stdout, stderr } = await execAsync(command, {
+        cwd: this.workingDir,
+        timeout: 60000, // 60 second timeout for build commands
+      });
+
+      let output = "";
+      if (stdout) output += stdout;
+      if (stderr) output += `\nSTDERR:\n${stderr}`;
+
+      // Check if there are any errors
+      if (stderr && stderr.trim()) {
+        return {
+          content: `⚠️  ${description} completed with warnings/errors:\n\n${output}\n\n⚠️  Please review and fix the issues above.`,
+        };
+      }
+
+      return {
+        content: `✅ ${description} completed successfully!\n\n${output}`,
+      };
+    } catch (error: any) {
+      let errorMessage = `❌ ${params.build_type} check failed!\n\n`;
+      
+      if (error.code) {
+        errorMessage += `Exit Code: ${error.code}\n`;
+      }
+      
+      if (error.stdout) {
+        errorMessage += `STDOUT:\n${error.stdout}\n`;
+      }
+      
+      if (error.stderr) {
+        errorMessage += `STDERR:\n${error.stderr}\n`;
+      }
+      
+      if (error.message) {
+        errorMessage += `Error Message: ${error.message}\n`;
+      }
+      
+      // Add specific guidance for build errors
+      errorMessage += `\n💡 Build Error Resolution Steps:\n`;
+      errorMessage += `1. **Analyze the error output** above for specific issues\n`;
+      errorMessage += `2. **Fix syntax errors** in the code\n`;
+      errorMessage += `3. **Check import statements** for missing files\n`;
+      errorMessage += `4. **Verify TypeScript types** are correct\n`;
+      errorMessage += `5. **Ensure all dependencies** are installed\n`;
+      errorMessage += `6. **Re-run the build check** after fixing issues\n`;
+      
+      // If retry_until_success is enabled, provide specific guidance for LLM to fix and retry
+      if (params.retry_until_success) {
+        errorMessage += `\n🔄 **RETRY INSTRUCTIONS FOR LLM**:\n`;
+        errorMessage += `This build check failed. Please:\n`;
+        errorMessage += `1. **Analyze the error details** above\n`;
+        errorMessage += `2. **Identify the root cause** (missing files, syntax errors, etc.)\n`;
+        errorMessage += `3. **Fix the issues** using appropriate tools\n`;
+        errorMessage += `4. **Re-run this build check** with the same parameters\n`;
+        errorMessage += `5. **Continue until success** - don't stop on first failure\n`;
+        errorMessage += `\n💡 **Common build fixes to try**:\n`;
+        errorMessage += `- Create missing component files\n`;
+        errorMessage += `- Fix import paths and statements\n`;
+        errorMessage += `- Add missing dependencies\n`;
+        errorMessage += `- Fix TypeScript type errors\n`;
+        errorMessage += `- Resolve syntax errors\n`;
+        errorMessage += `- Check tsconfig.json configuration\n`;
+      }
+      
+      return {
+        content: errorMessage,
       };
     }
   }

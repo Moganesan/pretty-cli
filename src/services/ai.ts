@@ -577,6 +577,27 @@ Example: If you need to create a component, update styles, and add dependencies,
           });
           break;
 
+        case "pretty-run-command":
+          result = await this.toolsService.runCommand({
+            ...toolInput,
+            toolCallId,
+          });
+          break;
+
+        case "pretty-list-directory":
+          result = await this.toolsService.listFiles({
+            ...toolInput,
+            toolCallId,
+          });
+          break;
+
+        case "pretty-check-build":
+          result = await this.toolsService.checkBuild({
+            ...toolInput,
+            toolCallId,
+          });
+          break;
+
         default:
           console.log(`⚠️  Unknown tool: ${toolName}`);
           result = {

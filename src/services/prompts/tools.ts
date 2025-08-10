@@ -193,4 +193,66 @@ export const tools = [
       required: ["file_path"],
     },
   },
+  {
+    name: "pretty-run-command",
+    description:
+      "Execute a shell command (npm run build, npm run dev, etc.) to check for build errors or run development server. Use retry_until_success=true for persistent debugging.",
+    input_schema: {
+      type: "object",
+      properties: {
+        command: {
+          type: "string",
+          description: "Command to execute (e.g., 'npm run build', 'npm run dev', 'npx tsc --noEmit')",
+        },
+        cwd: {
+          type: "string",
+          description: "Working directory (optional, defaults to project root)",
+        },
+        retry_until_success: {
+          type: "boolean",
+          description: "Enable persistent retry mode - LLM will fix errors and retry until command succeeds",
+        },
+      },
+      required: ["command"],
+    },
+  },
+  {
+    name: "pretty-list-directory",
+    description:
+      "List files and directories in a specific path to understand project structure and find missing files.",
+    input_schema: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          description: "Directory path to list (e.g., 'src/components', 'src/pages')",
+        },
+        pattern: {
+          type: "string",
+          description: "File pattern to match (optional, e.g., '*.tsx', '*.ts')",
+        },
+      },
+      required: ["path"],
+    },
+  },
+  {
+    name: "pretty-check-build",
+    description:
+      "Check if the project builds successfully and report any errors. This is useful for debugging build issues. Use retry_until_success=true for persistent debugging.",
+    input_schema: {
+      type: "object",
+      properties: {
+        build_type: {
+          type: "string",
+          description: "Type of build check ('build', 'type-check', 'dev')",
+          enum: ["build", "type-check", "dev"],
+        },
+        retry_until_success: {
+          type: "boolean",
+          description: "Enable persistent retry mode - LLM will fix errors and retry until build succeeds",
+        },
+      },
+      required: ["build_type"],
+    },
+  },
 ];
