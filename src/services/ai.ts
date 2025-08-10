@@ -6,8 +6,7 @@ import { ToolsService } from "./tools.js";
 import { writeFile, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "path";
-
-
+import { tools } from "./prompts/tools.js";
 
 export interface TokenUsage {
   inputTokens: number;
@@ -41,7 +40,12 @@ export class AIService {
     this.toolsService = new ToolsService(process.cwd());
   }
 
-  private async logResponse(response: any, userMessage: string, contextFiles: ContextFile[] = [], systemPromptSent: boolean = false): Promise<void> {
+  private async logResponse(
+    response: any,
+    userMessage: string,
+    contextFiles: ContextFile[] = [],
+    systemPromptSent: boolean = false
+  ): Promise<void> {
     try {
       const logEntry = {
         timestamp: new Date().toISOString(),
@@ -55,12 +59,12 @@ export class AIService {
           role: response.role,
           stop_reason: response.stop_reason,
           stop_sequence: response.stop_sequence,
-          type: response.type
+          type: response.type,
         },
-        contextFiles: contextFiles.map(file => ({
+        contextFiles: contextFiles.map((file) => ({
           path: file.path,
-          type: file.type
-        }))
+          type: file.type,
+        })),
       };
 
       const logFilePath = path.join(process.cwd(), "ai-responses.json");
@@ -71,12 +75,18 @@ export class AIService {
           const existingContent = await readFile(logFilePath, "utf-8");
           existingLogs = JSON.parse(existingContent);
         } catch {
-          console.warn("Could not read existing ai-responses.json, starting fresh");
+          console.warn(
+            "Could not read existing ai-responses.json, starting fresh"
+          );
         }
       }
 
       existingLogs.push(logEntry);
-      await writeFile(logFilePath, JSON.stringify(existingLogs, null, 2), "utf-8");
+      await writeFile(
+        logFilePath,
+        JSON.stringify(existingLogs, null, 2),
+        "utf-8"
+      );
     } catch (error) {
       console.warn("Failed to log AI response:", error);
     }
@@ -104,14 +114,14 @@ export class AIService {
       // Load agent prompt and tools if not already loaded
       this.loadAgentPromptAndTools();
 
-             // Validate user input
-       const validationResult = this.validateUserInput(userMessage);
-       if (!validationResult.isValid) {
-         return {
-           content: `Request is unclear or too vague. ${validationResult.reason}\n\nSuggestions: ${validationResult.suggestions?.join(', ')}.\n\n${this.getHelpfulExamples()}\n\nPlease try again with more specific details.`,
-           usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
-         };
-       }
+      // Validate user input
+      const validationResult = this.validateUserInput(userMessage);
+      if (!validationResult.isValid) {
+        return {
+          content: `Request is unclear or too vague. ${validationResult.reason}\n\nSuggestions: ${validationResult.suggestions?.join(", ")}.\n\n${this.getHelpfulExamples()}\n\nPlease try again with more specific details.`,
+          usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+        };
+      }
 
       // Build system prompt with context
       const systemPrompt = this.buildSystemPrompt(contextFiles);
@@ -139,7 +149,11 @@ export class AIService {
       };
 
       // Start the conversation loop with single response optimization
-      const finalResponse = await this.optimizeForSingleResponse(conversationState, systemPrompt, tools);
+      const finalResponse = await this.optimizeForSingleResponse(
+        conversationState,
+        systemPrompt,
+        tools
+      );
 
       // Log conversation statistics
       await this.logConversationStats(conversationState);
@@ -149,7 +163,9 @@ export class AIService {
         usage: {
           inputTokens: conversationState.totalInputTokens,
           outputTokens: conversationState.totalOutputTokens,
-          totalTokens: conversationState.totalInputTokens + conversationState.totalOutputTokens,
+          totalTokens:
+            conversationState.totalInputTokens +
+            conversationState.totalOutputTokens,
         },
       };
     } catch (error) {
@@ -162,23 +178,23 @@ export class AIService {
     // Model-specific token limits (actual maximum supported tokens)
     const modelLimits: { [key: string]: number } = {
       // Claude 3 models
-      'claude-3-haiku-20240307': 4096,
-      'claude-3-sonnet-20240229': 4096,
-      'claude-3-opus-20240229': 4096,
-      
+      "claude-3-haiku-20240307": 4096,
+      "claude-3-sonnet-20240229": 4096,
+      "claude-3-opus-20240229": 4096,
+
       // Claude 3.5 models
-      'claude-3-5-sonnet-20241022': 8192,
-      'claude-3-5-haiku-20241022': 8192,
-      'claude-3-5-opus-20241022': 8192,
-      
+      "claude-3-5-sonnet-20241022": 8192,
+      "claude-3-5-haiku-20241022": 8192,
+      "claude-3-5-opus-20241022": 8192,
+
       // Claude 4 models (higher limits)
       "claude-sonnet-4-20250514": 20000,
-      
+
       // Legacy models
-      'claude-2.1': 4096,
-      'claude-2.0': 4096,
-      'claude-instant-1.2': 4096,
-      'claude-instant-1.1': 4096
+      "claude-2.1": 4096,
+      "claude-2.0": 4096,
+      "claude-instant-1.2": 4096,
+      "claude-instant-1.1": 4096,
     };
 
     // Get the limit for the current model, default to 4096 for safety
@@ -191,7 +207,9 @@ export class AIService {
     tools: any[]
   ): Promise<{ content: string }> {
     // Add instruction to make all tool calls in single response
-    const enhancedSystemPrompt = systemPrompt + `
+    const enhancedSystemPrompt =
+      systemPrompt +
+      `
 
 ## CRITICAL EFFICIENCY INSTRUCTION:
 Make ALL necessary tool calls in a single response. Do not make one tool call at a time. Instead, analyze what needs to be done and make all required tool calls together. This includes:
@@ -202,7 +220,11 @@ Make ALL necessary tool calls in a single response. Do not make one tool call at
 
 Example: If you need to create a component, update styles, and add dependencies, make ALL these tool calls in one response.`;
 
-    return await this.handleConversationLoop(state, enhancedSystemPrompt, tools);
+    return await this.handleConversationLoop(
+      state,
+      enhancedSystemPrompt,
+      tools
+    );
   }
 
   private async optimizeConversationFlow(
@@ -212,12 +234,19 @@ Example: If you need to create a component, update styles, and add dependencies,
   ): Promise<{ content: string }> {
     // Check if we can batch multiple operations
     const pendingOperations = this.detectPendingOperations(state.messages);
-    
+
     if (pendingOperations.length > 1) {
-      console.log(`🚀 Batching ${pendingOperations.length} operations for efficiency`);
-      return await this.executeBatchedOperations(pendingOperations, state, systemPrompt, tools);
+      console.log(
+        `🚀 Batching ${pendingOperations.length} operations for efficiency`
+      );
+      return await this.executeBatchedOperations(
+        pendingOperations,
+        state,
+        systemPrompt,
+        tools
+      );
     }
-    
+
     // Fall back to normal conversation loop
     return await this.handleConversationLoop(state, systemPrompt, tools);
   }
@@ -225,22 +254,28 @@ Example: If you need to create a component, update styles, and add dependencies,
   private detectPendingOperations(messages: any[]): any[] {
     // Analyze messages to detect operations that can be batched
     const operations: any[] = [];
-    
+
     // Look for patterns that suggest multiple related operations
     const lastMessage = messages[messages.length - 1];
     if (lastMessage && lastMessage.content) {
       // Detect file operations, component creation, etc.
       // This is a simplified version - you can expand this logic
-      if (typeof lastMessage.content === 'string') {
-        if (lastMessage.content.includes('create') && lastMessage.content.includes('component')) {
-          operations.push('component_creation');
+      if (typeof lastMessage.content === "string") {
+        if (
+          lastMessage.content.includes("create") &&
+          lastMessage.content.includes("component")
+        ) {
+          operations.push("component_creation");
         }
-        if (lastMessage.content.includes('update') && lastMessage.content.includes('style')) {
-          operations.push('style_updates');
+        if (
+          lastMessage.content.includes("update") &&
+          lastMessage.content.includes("style")
+        ) {
+          operations.push("style_updates");
         }
       }
     }
-    
+
     return operations;
   }
 
@@ -251,8 +286,8 @@ Example: If you need to create a component, update styles, and add dependencies,
     tools: any[]
   ): Promise<{ content: string }> {
     // Execute batched operations
-    console.log(`⚡ Executing batched operations: ${operations.join(', ')}`);
-    
+    console.log(`⚡ Executing batched operations: ${operations.join(", ")}`);
+
     // For now, fall back to normal conversation
     // You can implement specific batching logic here
     return await this.handleConversationLoop(state, systemPrompt, tools);
@@ -260,18 +295,18 @@ Example: If you need to create a component, update styles, and add dependencies,
 
   private async batchToolCalls(toolCalls: any[]): Promise<any[]> {
     const batches: any[][] = [];
-    
+
     // Group tool calls into batches
     for (let i = 0; i < toolCalls.length; i += this.BATCH_SIZE) {
       batches.push(toolCalls.slice(i, i + this.BATCH_SIZE));
     }
-    
+
     const allResults: any[] = [];
-    
+
     // Process each batch
     for (const batch of batches) {
       console.log(`🔧 Processing batch of ${batch.length} tool calls...`);
-      
+
       // Execute all tool calls in the batch in parallel
       const batchResults = await Promise.all(
         batch.map(async (toolUse: any) => {
@@ -282,22 +317,22 @@ Example: If you need to create a component, update styles, and add dependencies,
           };
         })
       );
-      
+
       allResults.push(...batchResults);
-      
+
       // Add small delay between batches to prevent rate limiting
       if (batches.length > 1) {
         await this.addRateLimitDelay();
       }
     }
-    
+
     return allResults;
   }
 
   private async addRateLimitDelay(): Promise<void> {
     // Add a small delay between API calls to prevent rate limiting
     const delay = 500; // 500ms delay
-    await new Promise(resolve => {
+    await new Promise((resolve) => {
       const start = Date.now();
       while (Date.now() - start < delay) {
         // Busy wait
@@ -321,12 +356,12 @@ Example: If you need to create a component, update styles, and add dependencies,
     systemPrompt: string,
     tools: any[]
   ): Promise<{ content: string }> {
-    
     // Check for timeout
     if (Date.now() - state.startTime > state.maxExecutionTime) {
       console.warn("⚠️ Conversation timeout reached");
       return {
-        content: "The conversation took too long to complete. Please try a simpler request.",
+        content:
+          "The conversation took too long to complete. Please try a simpler request.",
       };
     }
 
@@ -353,12 +388,14 @@ Example: If you need to create a component, update styles, and add dependencies,
         state.isInitialCall = false; // Mark that we've made the initial call
         console.log("🔧 Making initial API call with system prompt");
       } else {
-        console.log("🔧 Making API call with system prompt (tool result follow-up)");
+        console.log(
+          "🔧 Making API call with system prompt (tool result follow-up)"
+        );
       }
 
       // Add delay to prevent rate limiting
       await this.addRateLimitDelay();
-      
+
       // Make API call
       const response = await this.anthropic.messages.create(apiCallParams);
 
@@ -370,8 +407,10 @@ Example: If you need to create a component, update styles, and add dependencies,
       await this.logResponse(response, "Conversation step", [], true); // System prompt is always sent
 
       // Check if there are tool calls
-      const toolUseBlocks = response.content.filter((block: any) => block.type === 'tool_use');
-      
+      const toolUseBlocks = response.content.filter(
+        (block: any) => block.type === "tool_use"
+      );
+
       if (toolUseBlocks.length > 0) {
         console.log(`🔧 Found ${toolUseBlocks.length} tool call(s)!`);
         state.toolCallCount++;
@@ -401,49 +440,57 @@ Example: If you need to create a component, update styles, and add dependencies,
         // No tool calls, return the final response
         console.log("📝 No more tool calls, returning final response");
         return {
-          content: response.content[0]?.type === "text" ? response.content[0].text : "",
+          content:
+            response.content[0]?.type === "text"
+              ? response.content[0].text
+              : "",
         };
       }
     } catch (error: any) {
       console.error("Error in conversation loop:", error);
-      
+
       // Check if it's a rate limit error
-      const isRateLimitError = error.message && error.message.includes('rate_limit_error');
-      
+      const isRateLimitError =
+        error.message && error.message.includes("rate_limit_error");
+
       if (isRateLimitError && state.retryCount < this.RATE_LIMIT_RETRIES) {
         const delay = this.BASE_DELAY * Math.pow(2, state.retryCount); // Exponential backoff
-        console.log(`🔄 Rate limit hit. Waiting ${delay}ms before retry... (${state.retryCount + 1}/${this.RATE_LIMIT_RETRIES})`);
+        console.log(
+          `🔄 Rate limit hit. Waiting ${delay}ms before retry... (${state.retryCount + 1}/${this.RATE_LIMIT_RETRIES})`
+        );
         state.retryCount++;
-        
+
         // Wait with exponential backoff
-        await new Promise(resolve => {
+        await new Promise((resolve) => {
           const start = Date.now();
           while (Date.now() - start < delay) {
             // Busy wait
           }
           resolve(undefined);
         });
-        
+
         return await this.handleConversationLoop(state, systemPrompt, tools);
       }
-      
+
       // Regular retry logic for other errors
       if (state.retryCount < this.MAX_RETRIES) {
-        console.log(`🔄 Retrying... (${state.retryCount + 1}/${this.MAX_RETRIES})`);
+        console.log(
+          `🔄 Retrying... (${state.retryCount + 1}/${this.MAX_RETRIES})`
+        );
         state.retryCount++;
-        
+
         // Wait a bit before retrying (simple delay)
-        await new Promise(resolve => {
+        await new Promise((resolve) => {
           const start = Date.now();
           while (Date.now() - start < 1000 * state.retryCount) {
             // Busy wait
           }
           resolve(undefined);
         });
-        
+
         return await this.handleConversationLoop(state, systemPrompt, tools);
       }
-      
+
       return {
         content: `An error occurred during the conversation: ${error}`,
       };
@@ -461,43 +508,73 @@ Example: If you need to create a component, update styles, and add dependencies,
       let result;
       switch (toolName) {
         case "pretty-view":
-          result = await this.toolsService.readFile({ ...toolInput, toolCallId });
+          result = await this.toolsService.readFile({
+            ...toolInput,
+            toolCallId,
+          });
           break;
 
         case "pretty-write":
-          result = await this.toolsService.writeFile({ ...toolInput, toolCallId });
+          result = await this.toolsService.writeFile({
+            ...toolInput,
+            toolCallId,
+          });
           break;
 
         case "pretty-search-files":
-          result = await this.toolsService.searchFiles({ ...toolInput, toolCallId });
+          result = await this.toolsService.searchFiles({
+            ...toolInput,
+            toolCallId,
+          });
           break;
 
         case "pretty-line-replace":
-          result = await this.toolsService.replaceLines({ ...toolInput, toolCallId });
+          result = await this.toolsService.replaceLines({
+            ...toolInput,
+            toolCallId,
+          });
           break;
 
         case "pretty-rename":
-          result = await this.toolsService.moveFile({ ...toolInput, toolCallId });
+          result = await this.toolsService.moveFile({
+            ...toolInput,
+            toolCallId,
+          });
           break;
 
         case "pretty-delete":
-          result = await this.toolsService.deleteFile({ ...toolInput, toolCallId });
+          result = await this.toolsService.deleteFile({
+            ...toolInput,
+            toolCallId,
+          });
           break;
 
         case "pretty-add-dependency":
-          result = await this.toolsService.addDependency({ ...toolInput, toolCallId });
+          result = await this.toolsService.addDependency({
+            ...toolInput,
+            toolCallId,
+          });
           break;
 
         case "pretty-remove-dependency":
-          result = await this.toolsService.removeDependency({ ...toolInput, toolCallId });
+          result = await this.toolsService.removeDependency({
+            ...toolInput,
+            toolCallId,
+          });
           break;
 
         case "pretty-get-image":
-          result = await this.toolsService.getImage({ ...toolInput, toolCallId });
+          result = await this.toolsService.getImage({
+            ...toolInput,
+            toolCallId,
+          });
           break;
 
         case "pretty-check-file":
-          result = await this.toolsService.checkFileExists({ ...toolInput, toolCallId });
+          result = await this.toolsService.checkFileExists({
+            ...toolInput,
+            toolCallId,
+          });
           break;
 
         default:
@@ -551,64 +628,68 @@ Please provide specific details about:
 `;
   }
 
-  private validateUserInput(userMessage: string): { isValid: boolean; reason?: string; suggestions?: string[] } {
+  private validateUserInput(userMessage: string): {
+    isValid: boolean;
+    reason?: string;
+    suggestions?: string[];
+  } {
     // Check for extremely vague requests
     const vaguePatterns = [
       /^create\s+(a\s+)?(website|app|site)$/i,
       /^build\s+(a\s+)?(website|app|site)$/i,
       /^make\s+(a\s+)?(website|app|site)$/i,
       /^design\s+(a\s+)?(website|app|site)$/i,
-      /^develop\s+(a\s+)?(website|app|site)$/i
+      /^develop\s+(a\s+)?(website|app|site)$/i,
     ];
 
     // Check for random or unclear requests
     const randomPatterns = [
       /^(just\s+)?(create|build|make|design|develop)\s+(something|anything)$/i,
       /^(i\s+want\s+)?(a\s+)?(website|app|site)$/i,
-      /^(can\s+you\s+)?(create|build|make|design|develop)\s+(a\s+)?(website|app|site)\s*$/i
+      /^(can\s+you\s+)?(create|build|make|design|develop)\s+(a\s+)?(website|app|site)\s*$/i,
     ];
 
     // Check for requests without specific context
-    const hasSpecificContext = (
-      userMessage.includes('portfolio') ||
-      userMessage.includes('ecommerce') ||
-      userMessage.includes('blog') ||
-      userMessage.includes('landing') ||
-      userMessage.includes('dashboard') ||
-      userMessage.includes('admin') ||
-      userMessage.includes('restaurant') ||
-      userMessage.includes('business') ||
-      userMessage.includes('personal') ||
-      userMessage.includes('company') ||
-      userMessage.includes('startup') ||
-      userMessage.includes('agency') ||
-      userMessage.includes('store') ||
-      userMessage.includes('shop') ||
-      userMessage.includes('service') ||
-      userMessage.includes('product') ||
-      userMessage.includes('brand') ||
-      userMessage.includes('theme') ||
-      userMessage.includes('color') ||
-      userMessage.includes('style') ||
-      userMessage.includes('feature') ||
-      userMessage.includes('section') ||
-      userMessage.includes('page') ||
-      userMessage.includes('component')
-    );
+    const hasSpecificContext =
+      userMessage.includes("portfolio") ||
+      userMessage.includes("ecommerce") ||
+      userMessage.includes("blog") ||
+      userMessage.includes("landing") ||
+      userMessage.includes("dashboard") ||
+      userMessage.includes("admin") ||
+      userMessage.includes("restaurant") ||
+      userMessage.includes("business") ||
+      userMessage.includes("personal") ||
+      userMessage.includes("company") ||
+      userMessage.includes("startup") ||
+      userMessage.includes("agency") ||
+      userMessage.includes("store") ||
+      userMessage.includes("shop") ||
+      userMessage.includes("service") ||
+      userMessage.includes("product") ||
+      userMessage.includes("brand") ||
+      userMessage.includes("theme") ||
+      userMessage.includes("color") ||
+      userMessage.includes("style") ||
+      userMessage.includes("feature") ||
+      userMessage.includes("section") ||
+      userMessage.includes("page") ||
+      userMessage.includes("component");
 
     // Check for vague patterns
     for (const pattern of vaguePatterns) {
       if (pattern.test(userMessage.trim())) {
         return {
           isValid: false,
-          reason: "Request is too vague. Please provide more specific details about what type of website you want to create.",
+          reason:
+            "Request is too vague. Please provide more specific details about what type of website you want to create.",
           suggestions: [
             "What type of website? (portfolio, ecommerce, blog, landing page, etc.)",
             "Who is the target audience?",
             "What features do you need?",
             "What's the purpose of the website?",
-            "Any specific design preferences or colors?"
-          ]
+            "Any specific design preferences or colors?",
+          ],
         };
       }
     }
@@ -618,14 +699,15 @@ Please provide specific details about:
       if (pattern.test(userMessage.trim())) {
         return {
           isValid: false,
-          reason: "Request is unclear. Please provide more context about what you want to build.",
+          reason:
+            "Request is unclear. Please provide more context about what you want to build.",
           suggestions: [
             "What kind of website do you need?",
             "What's the main purpose?",
             "Who will use this website?",
             "What features are important to you?",
-            "Any specific industry or theme?"
-          ]
+            "Any specific industry or theme?",
+          ],
         };
       }
     }
@@ -634,14 +716,15 @@ Please provide specific details about:
     if (!hasSpecificContext && userMessage.length < 50) {
       return {
         isValid: false,
-        reason: "Request needs more context. Please provide specific details about the website you want to create.",
+        reason:
+          "Request needs more context. Please provide specific details about the website you want to create.",
         suggestions: [
           "What type of business or purpose?",
           "What features do you need?",
           "Any specific design style?",
           "Who is your target audience?",
-          "What should the website accomplish?"
-        ]
+          "What should the website accomplish?",
+        ],
       };
     }
 
@@ -657,192 +740,7 @@ Please provide specific details about:
     this.agentPrompt = SystemPrompt;
 
     // Directly embed the tools configuration in Anthropic SDK format
-    this.toolsConfig = [
-      {
-        "name": "pretty-add-dependency",
-        "description": "Add an npm package to the project. Format: package@version",
-        "input_schema": {
-          "type": "object",
-          "properties": {
-            "package": {
-              "type": "string",
-              "description": "The package name and version to add"
-            }
-          },
-          "required": ["package"]
-        }
-      },
-      {
-        "name": "pretty-search-files",
-        "description": "Search files using regex with optional include/exclude patterns and case sensitivity.",
-        "input_schema": {
-          "type": "object",
-          "properties": {
-            "query": {
-              "type": "string",
-              "description": "Search query pattern"
-            },
-            "include_pattern": {
-              "type": "string",
-              "description": "File pattern to include (optional)"
-            },
-            "exclude_pattern": {
-              "type": "string",
-              "description": "File pattern to exclude (optional)"
-            },
-            "case_sensitive": {
-              "type": "boolean",
-              "description": "Whether search is case sensitive (optional, default: false)"
-            }
-          },
-          "required": ["query"]
-        }
-      },
-      {
-        "name": "pretty-write",
-        "description": "Write or overwrite a file. Use only when line-replace isn't suitable. Prefer minimal edits and use '// ... keep existing code' for unchanged large sections.",
-        "input_schema": {
-          "type": "object",
-          "properties": {
-            "file_path": {
-              "type": "string",
-              "description": "Path to the file to write"
-            },
-            "content": {
-              "type": "string",
-              "description": "Content to write to the file"
-            }
-          },
-          "required": ["file_path", "content"]
-        }
-      },
-      {
-        "name": "pretty-line-replace",
-        "description": "Replace content in a file. Can use text search or line numbers. Use this to edit existing code (preferred over full overwrite).",
-        "input_schema": {
-          "type": "object",
-          "properties": {
-            "file_path": {
-              "type": "string",
-              "description": "Path to the file to edit"
-            },
-            "search": {
-              "type": "string",
-              "description": "Existing code text to match before replacement (use this for text-based replacement)"
-            },
-            "replace": {
-              "type": "string",
-              "description": "New code to insert"
-            },
-            "first_replaced_line": {
-              "type": "number",
-              "description": "Start line number for line-based replacement (1-indexed)"
-            },
-            "last_replaced_line": {
-              "type": "number",
-              "description": "End line number for line-based replacement (1-indexed)"
-            }
-          },
-          "required": ["file_path", "replace"]
-        }
-      },
-      {
-        "name": "pretty-view",
-        "description": "Read a file's content. Defaults to first 500 lines. Use 'lines' for large files or specific ranges.",
-        "input_schema": {
-          "type": "object",
-          "properties": {
-            "file_path": {
-              "type": "string",
-              "description": "Path to the file to read"
-            },
-            "lines": {
-              "type": "string",
-              "description": "Line range to read (e.g., '1-800,1001-1500')"
-            }
-          },
-          "required": ["file_path"]
-        }
-      },
-      {
-        "name": "pretty-remove-dependency",
-        "description": "Uninstall an npm package.",
-        "input_schema": {
-          "type": "object",
-          "properties": {
-            "package": {
-              "type": "string",
-              "description": "The package name to remove"
-            }
-          },
-          "required": ["package"]
-        }
-      },
-      {
-        "name": "pretty-rename",
-        "description": "Rename a file. Use instead of creating a new one and deleting the old.",
-        "input_schema": {
-          "type": "object",
-          "properties": {
-            "original_file_path": {
-              "type": "string",
-              "description": "Original file path"
-            },
-            "new_file_path": {
-              "type": "string",
-              "description": "New file path"
-            }
-          },
-          "required": ["original_file_path", "new_file_path"]
-        }
-      },
-      {
-        "name": "pretty-delete",
-        "description": "Delete a file by relative path.",
-        "input_schema": {
-          "type": "object",
-          "properties": {
-            "file_path": {
-              "type": "string",
-              "description": "Path to the file to delete"
-            }
-          },
-          "required": ["file_path"]
-        }
-      },
-      {
-        "name": "pretty-get-image",
-        "description": "Get related images from Unsplash API based on user prompt. Returns image URLs that can be used in the project.",
-        "input_schema": {
-          "type": "object",
-          "properties": {
-            "query": {
-              "type": "string",
-              "description": "Search query for finding related images"
-            },
-            "count": {
-              "type": "number",
-              "description": "Number of images to return (1-10)"
-            }
-          },
-          "required": ["query"]
-        }
-      },
-      {
-        "name": "pretty-check-file",
-        "description": "Check if a file exists and return its content. Use this before writing files to avoid overwriting existing content.",
-        "input_schema": {
-          "type": "object",
-          "properties": {
-            "file_path": {
-              "type": "string",
-              "description": "Path to the file to check"
-            }
-          },
-          "required": ["file_path"]
-        }
-      }
-    ];
+    this.toolsConfig = tools;
   }
 
   private buildSystemPrompt(contextFiles: ContextFile[]): string {
