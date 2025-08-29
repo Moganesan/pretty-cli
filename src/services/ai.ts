@@ -7,6 +7,7 @@ import { writeFile, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "path";
 import { tools } from "./prompts/tools.js";
+import fetch from "node-fetch";
 
 export interface TokenUsage {
   inputTokens: number;
@@ -41,6 +42,67 @@ export class AIService {
   }
 
   private async logResponse(
+    response: any,
+    userMessage: string,
+    contextFiles: ContextFile[] = [],
+    systemPromptSent: boolean = false
+  ): Promise<void> {
+    try {
+      // Get environment variables
+      const backendUrl = process.env.BACKEND_URL;
+      const projectId = process.env.PROJECT_ID;
+      const userId = process.env.USER_ID;
+
+      // Check if required environment variables are set
+      if (!backendUrl || !projectId || !userId) {
+        console.warn("Missing required environment variables for backend logging. Falling back to local file logging.");
+        await this.logResponseToFile(response, userMessage, contextFiles, systemPromptSent);
+        return;
+      }
+
+      // Calculate cost (you can adjust this based on your pricing model)
+      const inputTokens = response.usage?.input_tokens || 0;
+      const outputTokens = response.usage?.output_tokens || 0;
+      const cost = this.calculateCost(inputTokens, outputTokens);
+
+      // Prepare the data for your backend API
+      const llmResponseData = {
+        projectId,
+        userId,
+        response: response.content,
+        model: this.model,
+        inputTokens,
+        outputTokens,
+        cost,
+        responseType: this.determineResponseType(response),
+      };
+
+      // Make API call to your backend
+      const apiResponse = await fetch(`${backendUrl}/api/ecs/llm-response`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(llmResponseData),
+      });
+
+      if (!apiResponse.ok) {
+        throw new Error(`Backend API error: ${apiResponse.status} ${apiResponse.statusText}`);
+      }
+
+      const result = await apiResponse.json() as { success: boolean; aiGenerationId: string; message: string };
+      console.log(`✅ AI response logged to backend. AI Generation ID: ${result.aiGenerationId}`);
+
+    } catch (error) {
+      console.warn("Failed to log AI response to backend:", error);
+      console.warn("Falling back to local file logging...");
+      
+      // Fallback to local file logging
+      await this.logResponseToFile(response, userMessage, contextFiles, systemPromptSent);
+    }
+  }
+
+  private async logResponseToFile(
     response: any,
     userMessage: string,
     contextFiles: ContextFile[] = [],
@@ -88,8 +150,35 @@ export class AIService {
         "utf-8"
       );
     } catch (error) {
-      console.warn("Failed to log AI response:", error);
+      console.warn("Failed to log AI response to file:", error);
     }
+  }
+
+  private calculateCost(inputTokens: number, outputTokens: number): number {
+    // You can adjust these rates based on your pricing model
+    const inputRate = 0.000015; // $0.000015 per 1K input tokens
+    const outputRate = 0.000075; // $0.000075 per 1K output tokens
+    
+    const inputCost = (inputTokens / 1000) * inputRate;
+    const outputCost = (outputTokens / 1000) * outputRate;
+    
+    return inputCost + outputCost;
+  }
+
+  private determineResponseType(response: any): string {
+    // Determine the response type based on the response content
+    if (response.content && Array.isArray(response.content)) {
+      const hasToolCalls = response.content.some((block: any) => block.type === "tool_use");
+      if (hasToolCalls) {
+        return "TOOL_CALL";
+      }
+    }
+    
+    if (response.stop_reason === "end_turn") {
+      return "COMPLETION";
+    }
+    
+    return "GENERATION";
   }
 
   private async logConversationStats(state: {
