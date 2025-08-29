@@ -155,12 +155,12 @@ export class AIService {
   }
 
   private calculateCost(inputTokens: number, outputTokens: number): number {
-    // You can adjust these rates based on your pricing model
-    const inputRate = 0.000015; // $0.000015 per 1K input tokens
-    const outputRate = 0.000075; // $0.000075 per 1K output tokens
+    // Pricing: $3 per million input tokens and $15 per million output tokens
+    const inputRate = 3; // $3 per million input tokens
+    const outputRate = 15; // $15 per million output tokens
     
-    const inputCost = (inputTokens / 1000) * inputRate;
-    const outputCost = (outputTokens / 1000) * outputRate;
+    const inputCost = (inputTokens / 1000000) * inputRate;
+    const outputCost = (outputTokens / 1000000) * outputRate;
     
     return inputCost + outputCost;
   }
