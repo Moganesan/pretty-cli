@@ -70,6 +70,7 @@ export class AIService {
         projectId,
         userId,
         response: response.content,
+        stopReason: response.stop_reason,
         model: this.model,
         inputTokens,
         outputTokens,
