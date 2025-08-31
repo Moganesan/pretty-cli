@@ -97,7 +97,7 @@ export class AIService {
     } catch (error) {
       console.warn("Failed to log AI response to backend:", error);
       console.warn("Falling back to local file logging...");
-      
+
       // Fallback to local file logging
       await this.logResponseToFile(response, userMessage, contextFiles, systemPromptSent);
     }
@@ -159,10 +159,10 @@ export class AIService {
     // Pricing: $3 per million input tokens and $15 per million output tokens
     const inputRate = 3; // $3 per million input tokens
     const outputRate = 15; // $15 per million output tokens
-    
+
     const inputCost = (inputTokens / 1000000) * inputRate;
     const outputCost = (outputTokens / 1000000) * outputRate;
-    
+
     return inputCost + outputCost;
   }
 
@@ -174,11 +174,11 @@ export class AIService {
         return "TOOL_CALL";
       }
     }
-    
+
     if (response.stop_reason === "end_turn") {
       return "COMPLETION";
     }
-    
+
     return "GENERATION";
   }
 
@@ -431,6 +431,83 @@ Example: If you need to create a component, update styles, and add dependencies,
     });
   }
 
+  private generateMockResponse(state: any): any {
+
+    if (state.toolCallCount === 0) {
+      // First response - return search tool call
+      return {
+        id: "mock_response_" + Date.now(),
+        type: "message",
+        role: "assistant",
+        content: [
+          {
+            text: "I'll search for \"sarah\" in the codebase and update it to \"moganesan\" in the hero section.",
+            type: "text"
+          },
+          {
+            id: "toolu_017fs47vMx2Tgy36qBuwJhma",
+            name: "pretty-search-files",
+            type: "tool_use",
+            input: {
+              query: "sarah",
+              case_sensitive: false
+            }
+          }
+        ],
+        stop_reason: "tool_use",
+        stop_sequence: null,
+        usage: {
+          input_tokens: 100,
+          output_tokens: 50
+        }
+      };
+    } else if (state.toolCallCount === 1) {
+      // Second response - return line replace tool call
+      return {
+        id: "mock_response_" + Date.now(),
+        type: "message",
+        role: "assistant",
+        content: [
+          {
+            id: "toolu_01346jesAHTqJWcvdTcmxfNL",
+            name: "pretty-line-replace",
+            type: "tool_use",
+            input: {
+              search: "            Hi, I'm <span className=\"gradient-text\">Sarah</span>",
+              replace: "            Hi, I'm <span className=\"gradient-text\">Moganesan</span>",
+              file_path: "src/components/Hero.tsx"
+            }
+          }
+        ],
+        stop_reason: "tool_use",
+        stop_sequence: null,
+        usage: {
+          input_tokens: 80,
+          output_tokens: 40
+        }
+      };
+    } else {
+      // Final response - no more tool calls
+      return {
+        id: "mock_response_" + Date.now(),
+        type: "message",
+        role: "assistant",
+        content: [
+          {
+            text: "Done! I've updated the hero section name from \"Sarah\" to \"Moganesan\" in the Hero component.",
+            type: "text"
+          }
+        ],
+        stop_reason: "end_turn",
+        stop_sequence: null,
+        usage: {
+          input_tokens: 60,
+          output_tokens: 30
+        }
+      };
+    }
+  }
+
   private async handleConversationLoop(
     state: {
       messages: any[];
@@ -464,15 +541,6 @@ Example: If you need to create a component, update styles, and add dependencies,
     }
 
     try {
-      // Prepare API call parameters
-      const apiCallParams: any = {
-        model: this.model,
-        max_tokens: this.getMaxTokensForModel(), // Use model-specific max tokens
-        temperature: 1,
-        tools: tools,
-        system: systemPrompt, // Always include system prompt
-        messages: state.messages,
-      };
 
       if (state.isInitialCall) {
         state.isInitialCall = false; // Mark that we've made the initial call
@@ -486,8 +554,29 @@ Example: If you need to create a component, update styles, and add dependencies,
       // Add delay to prevent rate limiting
       await this.addRateLimitDelay();
 
-      // Make API call
-      const response = await this.anthropic.messages.create(apiCallParams);
+      // Check if demo mode is enabled
+      const isDemoMode = process.env.DEMO_AI === 'true';
+
+      let response;
+      if (isDemoMode) {
+        // Return mock response to reduce token usage
+        response = this.generateMockResponse(state);
+        console.log("🎭 Using mock response (DEMO_AI mode enabled)");
+      } else {
+        // Prepare API call parameters
+        const apiCallParams: any = {
+          model: this.model,
+          max_tokens: this.getMaxTokensForModel(),
+          temperature: 1,
+          tools: tools,
+          system: systemPrompt,
+          messages: state.messages,
+        };
+
+        // Make actual API call
+        response = await this.anthropic.messages.create(apiCallParams);
+        console.log("🤖 Using real AI response");
+      }
 
       // Update token usage
       state.totalInputTokens += response.usage?.input_tokens || 0;
