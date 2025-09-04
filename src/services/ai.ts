@@ -23,9 +23,7 @@ export class AIService {
   private toolsConfig: any[] | null = null;
   private toolsService: ToolsService;
 
-  // Configuration for conversation loop
-  private readonly MAX_TOOL_CALLS = 20;
-  private readonly MAX_EXECUTION_TIME = 300000; // 5 minutes
+  // Configuration for conversation loop (no hard caps on tool calls or execution time)
   private readonly MAX_RETRIES = 3;
   private readonly RATE_LIMIT_RETRIES = 5;
   private readonly BASE_DELAY = 1000; // 1 second base delay
@@ -204,7 +202,7 @@ export class AIService {
       // Load agent prompt and tools if not already loaded
       this.loadAgentPromptAndTools();
 
-      // Build system prompt with context
+      // Build c prompt with context
       const systemPrompt = this.buildSystemPrompt(contextFiles);
 
       console.log("System Prompt", systemPrompt);
@@ -222,9 +220,7 @@ export class AIService {
         totalInputTokens: 0,
         totalOutputTokens: 0,
         toolCallCount: 0,
-        maxToolCalls: this.MAX_TOOL_CALLS,
         startTime: Date.now(),
-        maxExecutionTime: this.MAX_EXECUTION_TIME,
         retryCount: 0,
         isInitialCall: true, // Initialize as true for the first call
       };
@@ -401,10 +397,7 @@ Example: If you need to create a component, update styles, and add dependencies,
 
       allResults.push(...batchResults);
 
-      // Add small delay between batches to prevent rate limiting
-      if (batches.length > 1) {
-        await this.addRateLimitDelay();
-      }
+      // No inter-batch delays; process batches as fast as possible
     }
 
     return allResults;
@@ -505,32 +498,13 @@ Example: If you need to create a component, update styles, and add dependencies,
       totalInputTokens: number;
       totalOutputTokens: number;
       toolCallCount: number;
-      maxToolCalls: number;
       startTime: number;
-      maxExecutionTime: number;
       retryCount: number;
       isInitialCall: boolean;
     },
     systemPrompt: string,
     tools: any[]
   ): Promise<{ content: string }> {
-    // Check for timeout
-    if (Date.now() - state.startTime > state.maxExecutionTime) {
-      console.warn("⚠️ Conversation timeout reached");
-      return {
-        content:
-          "The conversation took too long to complete. Please try a simpler request.",
-      };
-    }
-
-    // Check for maximum tool calls
-    if (state.toolCallCount >= state.maxToolCalls) {
-      console.warn("⚠️ Maximum tool calls reached");
-      return {
-        content: "Too many tool calls were made. Please try a simpler request.",
-      };
-    }
-
     try {
 
       if (state.isInitialCall) {
@@ -542,10 +516,7 @@ Example: If you need to create a component, update styles, and add dependencies,
         );
       }
 
-      // Add delay to prevent rate limiting
-      await this.addRateLimitDelay();
-
-      // Check if demo mode is enabled
+      // Demo mode toggle
       const isDemoMode = process.env.DEMO_AI === 'true';
 
       let response;
@@ -624,13 +595,11 @@ Example: If you need to create a component, update styles, and add dependencies,
         error.message && error.message.includes("rate_limit_error");
 
       if (isRateLimitError && state.retryCount < this.RATE_LIMIT_RETRIES) {
-        const delay = this.BASE_DELAY * Math.pow(2, state.retryCount); // Exponential backoff
+        const delay = this.BASE_DELAY * Math.pow(2, state.retryCount);
         console.log(
           `🔄 Rate limit hit. Waiting ${delay}ms before retry... (${state.retryCount + 1}/${this.RATE_LIMIT_RETRIES})`
         );
         state.retryCount++;
-
-        // Wait with exponential backoff
         await new Promise((resolve) => {
           const start = Date.now();
           while (Date.now() - start < delay) {
@@ -638,26 +607,15 @@ Example: If you need to create a component, update styles, and add dependencies,
           }
           resolve(undefined);
         });
-
         return await this.handleConversationLoop(state, systemPrompt, tools);
       }
 
-      // Regular retry logic for other errors
+      // Regular retry logic for other errors (retry immediately, no delay)
       if (state.retryCount < this.MAX_RETRIES) {
         console.log(
-          `🔄 Retrying... (${state.retryCount + 1}/${this.MAX_RETRIES})`
+          `🔄 Retrying immediately... (${state.retryCount + 1}/${this.MAX_RETRIES})`
         );
         state.retryCount++;
-
-        // Wait a bit before retrying (simple delay)
-        await new Promise((resolve) => {
-          const start = Date.now();
-          while (Date.now() - start < 1000 * state.retryCount) {
-            // Busy wait
-          }
-          resolve(undefined);
-        });
-
         return await this.handleConversationLoop(state, systemPrompt, tools);
       }
 
