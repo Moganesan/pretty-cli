@@ -204,15 +204,6 @@ export class AIService {
       // Load agent prompt and tools if not already loaded
       this.loadAgentPromptAndTools();
 
-      // Validate user input
-      const validationResult = this.validateUserInput(userMessage);
-      if (!validationResult.isValid) {
-        return {
-          content: `Request is unclear or too vague. ${validationResult.reason}\n\nSuggestions: ${validationResult.suggestions?.join(", ")}.\n\n${this.getHelpfulExamples()}\n\nPlease try again with more specific details.`,
-          usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
-        };
-      }
-
       // Build system prompt with context
       const systemPrompt = this.buildSystemPrompt(contextFiles);
 
@@ -802,134 +793,9 @@ Example: If you need to create a component, update styles, and add dependencies,
     }
   }
 
-  private getHelpfulExamples(): string {
-    return `
-Here are some good examples of specific requests:
 
-✅ **Good Examples:**
-- "Create a portfolio website for a freelance graphic designer with soft pastel colors"
-- "Build an ecommerce website for a coffee shop with online ordering"
-- "Design a landing page for a SaaS startup with dark theme"
-- "Make a restaurant website with menu, reservations, and contact form"
-- "Create a blog website for a travel photographer with image galleries"
 
-❌ **Too Vague:**
-- "create a website"
-- "build something"
-- "make an app"
-- "design a site"
 
-Please provide specific details about:
-- Type of website (portfolio, ecommerce, blog, landing page, etc.)
-- Target audience or business type
-- Key features you need
-- Design preferences (colors, style, theme)
-- Purpose and goals
-`;
-  }
-
-  private validateUserInput(userMessage: string): {
-    isValid: boolean;
-    reason?: string;
-    suggestions?: string[];
-  } {
-    // Check for extremely vague requests
-    const vaguePatterns = [
-      /^create\s+(a\s+)?(website|app|site)$/i,
-      /^build\s+(a\s+)?(website|app|site)$/i,
-      /^make\s+(a\s+)?(website|app|site)$/i,
-      /^design\s+(a\s+)?(website|app|site)$/i,
-      /^develop\s+(a\s+)?(website|app|site)$/i,
-    ];
-
-    // Check for random or unclear requests
-    const randomPatterns = [
-      /^(just\s+)?(create|build|make|design|develop)\s+(something|anything)$/i,
-      /^(i\s+want\s+)?(a\s+)?(website|app|site)$/i,
-      /^(can\s+you\s+)?(create|build|make|design|develop)\s+(a\s+)?(website|app|site)\s*$/i,
-    ];
-
-    // Check for requests without specific context
-    const hasSpecificContext =
-      userMessage.includes("portfolio") ||
-      userMessage.includes("ecommerce") ||
-      userMessage.includes("blog") ||
-      userMessage.includes("landing") ||
-      userMessage.includes("dashboard") ||
-      userMessage.includes("admin") ||
-      userMessage.includes("restaurant") ||
-      userMessage.includes("business") ||
-      userMessage.includes("personal") ||
-      userMessage.includes("company") ||
-      userMessage.includes("startup") ||
-      userMessage.includes("agency") ||
-      userMessage.includes("store") ||
-      userMessage.includes("shop") ||
-      userMessage.includes("service") ||
-      userMessage.includes("product") ||
-      userMessage.includes("brand") ||
-      userMessage.includes("theme") ||
-      userMessage.includes("color") ||
-      userMessage.includes("style") ||
-      userMessage.includes("feature") ||
-      userMessage.includes("section") ||
-      userMessage.includes("page") ||
-      userMessage.includes("component");
-
-    // Check for vague patterns
-    for (const pattern of vaguePatterns) {
-      if (pattern.test(userMessage.trim())) {
-        return {
-          isValid: false,
-          reason:
-            "Request is too vague. Please provide more specific details about what type of website you want to create.",
-          suggestions: [
-            "What type of website? (portfolio, ecommerce, blog, landing page, etc.)",
-            "Who is the target audience?",
-            "What features do you need?",
-            "What's the purpose of the website?",
-            "Any specific design preferences or colors?",
-          ],
-        };
-      }
-    }
-
-    // Check for random patterns
-    for (const pattern of randomPatterns) {
-      if (pattern.test(userMessage.trim())) {
-        return {
-          isValid: false,
-          reason:
-            "Request is unclear. Please provide more context about what you want to build.",
-          suggestions: [
-            "What kind of website do you need?",
-            "What's the main purpose?",
-            "Who will use this website?",
-            "What features are important to you?",
-            "Any specific industry or theme?",
-          ],
-        };
-      }
-    }
-
-    // Check for lack of specific context
-    if (!hasSpecificContext && userMessage.length < 50) {
-      return {
-        isValid: false,
-        reason:
-          "Request needs more context. Please provide specific details about the website you want to create.",
-        suggestions: [
-          "What type of business or purpose?",
-          "What features do you need?",
-          "Any specific design style?",
-          "Who is your target audience?",
-          "What should the website accomplish?",
-        ],
-      };
-    }
-
-    return { isValid: true };
-  }
 
   private loadAgentPromptAndTools(): void {
     if (this.agentPrompt && this.toolsConfig) {
