@@ -71,6 +71,8 @@ export interface Config {
   contextPaths: string[];
   dataDirectory: string;
   debug: boolean;
+  modelProvider: 'local' | 'remote';
+  ollamaUrl?: string;
 }
 
 export interface SessionManager {

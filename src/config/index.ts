@@ -26,7 +26,7 @@ export class ConfigService {
     // Default configuration
     const defaultConfig = {
       apiKey: process.env.ANTHROPIC_API_KEY || '',
-      model: 'claude-sonnet-4-20250514',
+      model: process.env.MODEL === 'local' ? 'qwen2.5-coder:14b' : 'claude-sonnet-4-20250514',
       maxTokens: 8000,
       contextPaths: [
         'package.json',
@@ -36,6 +36,8 @@ export class ConfigService {
       ],
       dataDirectory: path.join(process.cwd(), '.pretty-cli'),
       debug: false,
+      modelProvider: (process.env.MODEL === 'local' ? 'local' : 'remote') as 'local' | 'remote',
+      ollamaUrl: process.env.OLLAMA_URL || 'http://localhost:11434',
     };
 
     return defaultConfig;
@@ -56,6 +58,11 @@ export class ConfigService {
 
   // Method to check if API key is valid (basic validation)
   isApiKeyValid(): boolean {
+    // For local models, API key is not required
+    if (this.config.modelProvider === 'local') {
+      return true;
+    }
+    
     return (
       typeof this.config.apiKey === 'string' &&
       (this.config.apiKey.startsWith('sk-ant-api') ||
@@ -116,6 +123,30 @@ export class ConfigService {
 
   async setMaxTokens(maxTokens: number): Promise<void> {
     this.config.maxTokens = maxTokens;
+    await this.saveConfig();
+  }
+
+  getModelProvider(): 'local' | 'remote' {
+    return this.config.modelProvider;
+  }
+
+  async setModelProvider(provider: 'local' | 'remote'): Promise<void> {
+    this.config.modelProvider = provider;
+    // Update model based on provider
+    if (provider === 'local') {
+      this.config.model = 'qwen2.5-coder:14b';
+    } else {
+      this.config.model = 'claude-sonnet-4-20250514';
+    }
+    await this.saveConfig();
+  }
+
+  getOllamaUrl(): string {
+    return this.config.ollamaUrl || 'http://localhost:11434';
+  }
+
+  async setOllamaUrl(url: string): Promise<void> {
+    this.config.ollamaUrl = url;
     await this.saveConfig();
   }
 

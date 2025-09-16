@@ -3,7 +3,7 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import prompts from "prompts";
-import { AIService } from "./services/ai.js";
+import { AIService } from "./services/ai-new.js";
 import { ToolsService } from "./services/tools.js";
 import { ResponseParser } from "./services/response-parser.js";
 import { ConfigService } from "./config/index.js";
@@ -36,7 +36,9 @@ class PrettyCLI {
       this.ai = new AIService(
         this.config.getApiKey(),
         this.config.getModel(),
-        this.config.getMaxTokens()
+        this.config.getMaxTokens(),
+        this.config.getModelProvider(),
+        this.config.getOllamaUrl()
       );
     }
   }
@@ -96,8 +98,8 @@ class PrettyCLI {
     // Ensure config is initialized (this will create config.json if needed)
     await this.ensureConfigInitialized();
 
-    // Check if API key exists and is valid
-    if (!this.config.getApiKey() || !this.config.isApiKeyValid()) {
+    // Check if API key exists and is valid (only for remote models)
+    if (this.config.getModelProvider() === 'remote' && (!this.config.getApiKey() || !this.config.isApiKeyValid())) {
       if (this.config.getApiKey()) {
         console.log(chalk.yellow('⚠️  Invalid API key detected. Clearing it...'));
         await this.config.clearApiKey();
@@ -159,8 +161,8 @@ class PrettyCLI {
     // Ensure config is initialized (this will create config.json if needed)
     await this.ensureConfigInitialized();
     
-    // Check if API key exists and is valid
-    if (!this.config.getApiKey() || !this.config.isApiKeyValid()) {
+    // Check if API key exists and is valid (only for remote models)
+    if (this.config.getModelProvider() === 'remote' && (!this.config.getApiKey() || !this.config.isApiKeyValid())) {
       if (this.config.getApiKey()) {
         console.log(chalk.yellow('⚠️  Invalid API key detected. Clearing it...'));
         await this.config.clearApiKey();
@@ -239,8 +241,10 @@ class PrettyCLI {
       message: "What would you like to configure?",
       choices: [
         { title: "Set API Key", value: "apiKey" },
+        { title: "Set Model Provider", value: "modelProvider" },
         { title: "Set Model", value: "model" },
         { title: "Set Max Tokens", value: "maxTokens" },
+        { title: "Set Ollama URL", value: "ollamaUrl" },
         { title: "Add Context Path", value: "addContext" },
         { title: "Remove Context Path", value: "removeContext" },
         { title: "Show Current Config", value: "show" },
@@ -252,11 +256,17 @@ class PrettyCLI {
       case "apiKey":
         await this.setApiKey();
         break;
+      case "modelProvider":
+        await this.setModelProvider();
+        break;
       case "model":
         await this.setModel();
         break;
       case "maxTokens":
         await this.setMaxTokens();
+        break;
+      case "ollamaUrl":
+        await this.setOllamaUrl();
         break;
       case "addContext":
         await this.addContextPath();
@@ -325,6 +335,37 @@ class PrettyCLI {
     }
   }
 
+  private async setModelProvider(): Promise<void> {
+    const response = await prompts({
+      type: "select",
+      name: "provider",
+      message: "Select model provider:",
+      choices: [
+        { title: "Local (Ollama)", value: "local" },
+        { title: "Remote (Anthropic)", value: "remote" },
+      ],
+    });
+
+    if (response.provider) {
+      await this.config.setModelProvider(response.provider);
+      console.log(chalk.green(`✅ Model provider set to: ${response.provider}`));
+    }
+  }
+
+  private async setOllamaUrl(): Promise<void> {
+    const response = await prompts({
+      type: "text",
+      name: "url",
+      message: "Enter Ollama URL:",
+      initial: "http://localhost:11434",
+    });
+
+    if (response.url) {
+      await this.config.setOllamaUrl(response.url);
+      console.log(chalk.green(`✅ Ollama URL set to: ${response.url}`));
+    }
+  }
+
   private async addContextPath(): Promise<void> {
     const response = await prompts({
       type: "text",
@@ -360,11 +401,15 @@ class PrettyCLI {
 
   private showConfig(): void {
     console.log(chalk.blue("\n📋 Current Configuration:"));
+    console.log(`Model Provider: ${this.config.getModelProvider()}`);
     console.log(
       `API Key: ${this.config.getApiKey() ? "✅ Set" : "❌ Not set"}`
     );
     console.log(`Model: ${this.config.getModel()}`);
     console.log(`Max Tokens: ${this.config.getMaxTokens()}`);
+    if (this.config.getModelProvider() === 'local') {
+      console.log(`Ollama URL: ${this.config.getOllamaUrl()}`);
+    }
     console.log(
       `Debug Mode: ${this.config.isDebug() ? "✅ Enabled" : "❌ Disabled"}`
     );
