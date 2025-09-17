@@ -159,6 +159,9 @@ pretty chat -s session2
 
 ### Environment Variables
 - `ANTHROPIC_API_KEY` - Your Anthropic API key
+- `MODEL` - Set to 'local' for Ollama or 'remote' for Anthropic (defaults to 'remote')
+- `OLLAMA_URL` - Ollama server URL (defaults to 'http://localhost:11434')
+- `DISABLE_BACKEND_LOGGING` - Set to 'true' to disable backend logging and avoid connection errors
 
 ## Project Structure
 
