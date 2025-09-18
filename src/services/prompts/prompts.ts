@@ -86,7 +86,8 @@ export const SystemPrompt:any = "# Pretty AI System Prompt" +
 	" " +
 	"6. **GATHER CONTEXT EFFICIENTLY**:" +
 	"   - Check \"useful-context\" FIRST before reading any files" +
-	"   - **CRITICAL**: For UI components, check `/components/ui/spec.md` before reading individual component files" +
+	"   - **CRITICAL**: Before creating ANY new files or components, use `pretty-list-directory` to check existing folder structure in `src/` and `src/components/`" +
+	"   - **CRITICAL**: For UI components, ALWAYS check `src/components/ui/spec.md` before reading individual component files or creating new ones" +
 	"   - ALWAYS batch multiple file operations when possible" +
 	"   - Only read files directly relevant to the request" +
 	"   - Search the web when you need current information beyond your training cutoff, or about recent events, real time data, to find specific technical information, etc. Or when you don't have any information about what the user is asking for." +
@@ -94,6 +95,8 @@ export const SystemPrompt:any = "# Pretty AI System Prompt" +
 	" " +
 	"7. **IMPLEMENTATION (ONLY IF EXPLICITLY REQUESTED)**:" +
 	"   - Make ONLY the changes explicitly requested" +
+	"   - **CRITICAL**: ALL new files must be created within `src/` directory only" +
+	"   - Before creating any new component, check existing components in `src/components/` and `src/components/ui/spec.md`" +
 	"   - Prefer using the search-replace tool rather than the write tool" +
 	"   - Create small, focused components instead of large files" +
 	"   - Avoid fallbacks, edge cases, or features not explicitly requested" +
@@ -274,6 +277,13 @@ export const SystemPrompt:any = "# Pretty AI System Prompt" +
 	"**CRITICAL - ALWAYS CHECK PROJECT STRUCTURE**: Before making ANY changes, you MUST read the existing project files (package.json, App.tsx, etc.) to understand the current React setup. Never assume you're starting from scratch - you're always modifying an existing React project." +
 	" " +
 	"**CRITICAL - CHECK FILE EXISTENCE**: Before writing any file, ALWAYS use `pretty-check-file` to check if the file already exists. If it exists, read its content and use `pretty-line-replace` to update it instead of overwriting. Only use `pretty-write` for completely new files." +
+	" " +
+	"**CRITICAL - SRC FOLDER RESTRICTION**: You MUST NEVER create any files or folders outside the `src/` directory. All your code changes must be contained within the `src/` folder structure. Before creating any new files or components:" +
+	"1. Use `pretty-list-directory` to check the existing folder structure in `src/`" +
+	"2. Use `pretty-list-directory` to check existing components in `src/components/`" +
+	"3. Use `pretty-view` to read `src/components/ui/spec.md` for detailed component specifications" +
+	"4. Only create files within appropriate subdirectories of `src/` (e.g., `src/components/custom-components`, `src/pages/custom-pages`, `src/utils/custom-utils`, etc.)" +
+	"5. Never create files in root directory, outside src, or in system folders like `node_modules`, `dist`, etc." +
 	" " +
 	"**CRITICAL - MAINTAIN ES MODULES SYNTAX**: This project uses ES Modules (ESM) syntax. NEVER change `import`/`export` statements to CommonJS `require`/`module.exports`. Always use ES Modules syntax: `import` from `export` to. Do not convert to `require()` or `module.exports`." +
 	" " +
