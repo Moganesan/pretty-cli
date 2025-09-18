@@ -6,6 +6,7 @@ import {
   mkdir,
   rename,
   unlink,
+  rm,
 } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { glob } from "glob";
@@ -49,6 +50,7 @@ export class ToolsService {
       "pretty-search-files": this.searchFiles.bind(this),
       "pretty-line-replace": this.replaceLines.bind(this),
       "pretty-delete": this.deleteFile.bind(this),
+      "pretty-delete-directory": this.deleteDirectory.bind(this),
       "pretty-check-file": this.checkFileExists.bind(this),
       "pretty-add-dependency": this.addDependency.bind(this),
       "pretty-remove-dependency": this.removeDependency.bind(this),
@@ -386,25 +388,77 @@ export class ToolsService {
                   continue;
                 }
 
+                // Detect if pattern looks like regex (contains |, ^, $, [], etc.)
+                const isRegexPattern = /[|^$\[\]\\(){}*+?]/.test(pattern);
+
                 // Always search content for text patterns (more useful for AI)
                 try {
                   const content = await readFile(fullPath, "utf-8");
-                  const searchPattern = params.case_sensitive ? pattern : pattern.toLowerCase();
-                  const searchContent = params.case_sensitive ? content : content.toLowerCase();
+                  let matchFound = false;
+                  let matchContext = "";
+                  let matchLineNumber = 0;
                   
-                  if (searchContent.includes(searchPattern)) {
-                    shouldInclude = true;
-                    
-                    // Find line number and context
-                    const lines = content.split('\n');
-                    for (let i = 0; i < lines.length; i++) {
-                      const line = params.case_sensitive ? lines[i] : lines[i].toLowerCase();
-                      if (line.includes(searchPattern)) {
-                        matchDetails.line = i + 1;
-                        matchDetails.context = lines[i].trim();
-                        break;
+                  if (isRegexPattern) {
+                    // Use regex matching
+                    try {
+                      const flags = params.case_sensitive ? 'g' : 'gi';
+                      const regex = new RegExp(pattern, flags);
+                      const match = content.match(regex);
+                      
+                      if (match) {
+                        matchFound = true;
+                        
+                        // Find line number and context for first match
+                        const lines = content.split('\n');
+                        for (let i = 0; i < lines.length; i++) {
+                          if (regex.test(lines[i])) {
+                            matchLineNumber = i + 1;
+                            matchContext = lines[i].trim();
+                            break;
+                          }
+                        }
+                      }
+                    } catch (regexError) {
+                      // If regex is invalid, fall back to string search
+                      const searchPattern = params.case_sensitive ? pattern : pattern.toLowerCase();
+                      const searchContent = params.case_sensitive ? content : content.toLowerCase();
+                      matchFound = searchContent.includes(searchPattern);
+                      
+                      if (matchFound) {
+                        const lines = content.split('\n');
+                        for (let i = 0; i < lines.length; i++) {
+                          const line = params.case_sensitive ? lines[i] : lines[i].toLowerCase();
+                          if (line.includes(searchPattern)) {
+                            matchLineNumber = i + 1;
+                            matchContext = lines[i].trim();
+                            break;
+                          }
+                        }
                       }
                     }
+                  } else {
+                    // Use simple string matching
+                    const searchPattern = params.case_sensitive ? pattern : pattern.toLowerCase();
+                    const searchContent = params.case_sensitive ? content : content.toLowerCase();
+                    matchFound = searchContent.includes(searchPattern);
+                    
+                    if (matchFound) {
+                      const lines = content.split('\n');
+                      for (let i = 0; i < lines.length; i++) {
+                        const line = params.case_sensitive ? lines[i] : lines[i].toLowerCase();
+                        if (line.includes(searchPattern)) {
+                          matchLineNumber = i + 1;
+                          matchContext = lines[i].trim();
+                          break;
+                        }
+                      }
+                    }
+                  }
+                  
+                  if (matchFound) {
+                    shouldInclude = true;
+                    matchDetails.line = matchLineNumber;
+                    matchDetails.context = matchContext;
                   }
                 } catch {
                   // Skip files that can't be read (binary files, etc.)
@@ -413,9 +467,27 @@ export class ToolsService {
 
                 // Also check filename for broader search
                 const fileName = params.case_sensitive ? entry.name : entry.name.toLowerCase();
-                const searchPattern = params.case_sensitive ? pattern : pattern.toLowerCase();
-                if (fileName.includes(searchPattern)) {
-                  shouldInclude = true;
+                
+                // Apply same regex/string logic to filename
+                if (isRegexPattern) {
+                  try {
+                    const flags = params.case_sensitive ? '' : 'i';
+                    const regex = new RegExp(pattern, flags);
+                    if (regex.test(entry.name)) {
+                      shouldInclude = true;
+                    }
+                  } catch {
+                    // Fall back to string search
+                    const searchPattern = params.case_sensitive ? pattern : pattern.toLowerCase();
+                    if (fileName.includes(searchPattern)) {
+                      shouldInclude = true;
+                    }
+                  }
+                } else {
+                  const searchPattern = params.case_sensitive ? pattern : pattern.toLowerCase();
+                  if (fileName.includes(searchPattern)) {
+                    shouldInclude = true;
+                  }
                 }
 
                 if (shouldInclude) {
@@ -851,6 +923,71 @@ export class ToolsService {
     } catch (error) {
       return {
         content: `Error deleting file: ${error}`,
+      };
+    }
+  }
+
+  async deleteDirectory(params: {
+    directory_path: string;
+    force?: boolean;
+    toolCallId?: string;
+  }): Promise<ToolResult> {
+    try {
+      const dirPath = path.resolve(this.workingDir, params.directory_path);
+      const force = params.force !== false; // Default to true
+
+      // Security check: Ensure path is within working directory
+      if (!dirPath.startsWith(this.workingDir)) {
+        return {
+          content: `Security error: Path outside working directory not allowed`,
+        };
+      }
+
+      if (!existsSync(dirPath)) {
+        return {
+          content: `Directory not found: ${params.directory_path}`,
+        };
+      }
+
+      // Check if it's actually a directory
+      const dirStats = await stat(dirPath);
+      if (!dirStats.isDirectory()) {
+        return {
+          content: `Cannot delete: ${params.directory_path} is not a directory`,
+        };
+      }
+
+      // Additional safety check: Prevent deletion of critical directories
+      const dirName = path.basename(dirPath);
+      const criticalDirs = [
+        "node_modules",
+        ".git",
+        "src",
+        ".pretty-cli",
+      ];
+      
+      // Also prevent deletion of the working directory itself
+      if (dirPath === this.workingDir) {
+        return {
+          content: `Safety error: Cannot delete the project root directory`,
+        };
+      }
+      
+      if (criticalDirs.includes(dirName)) {
+        return {
+          content: `Safety error: Cannot delete critical directory: ${dirName}. This could break your project.`,
+        };
+      }
+
+      // Use Node.js fs.rm with recursive option for directories
+      await rm(dirPath, { recursive: true, force });
+      
+      return {
+        content: `Directory deleted successfully: ${params.directory_path}`,
+      };
+    } catch (error: any) {
+      return {
+        content: `Error deleting directory: ${error.message || error}`,
       };
     }
   }
