@@ -16,13 +16,13 @@ export const tools = [
   {
     name: "pretty-search-files",
     description:
-      "Search files using regex with optional include/exclude patterns and case sensitivity.",
+      "Search files using text or regex patterns. Supports regex patterns like 'Footer|footer' for OR matching, '^import' for line start, etc. Use case_sensitive=false for case-insensitive matching.",
     input_schema: {
       type: "object",
       properties: {
         query: {
           type: "string",
-          description: "Search query pattern",
+          description: "Search query pattern. Can be plain text or regex (e.g., 'Footer|footer', '^import', 'component.*tsx$')",
         },
         include_pattern: {
           type: "string",
@@ -157,6 +157,24 @@ export const tools = [
         },
       },
       required: ["file_path"],
+    },
+  },
+  {
+    name: "pretty-delete-directory",
+    description: "Delete a directory and all its contents. Use with caution - this operation cannot be undone.",
+    input_schema: {
+      type: "object",
+      properties: {
+        directory_path: {
+          type: "string",
+          description: "Path to the directory to delete",
+        },
+        force: {
+          type: "boolean",
+          description: "Force deletion even if directory is not empty (optional, default: true)",
+        },
+      },
+      required: ["directory_path"],
     },
   },
   {
