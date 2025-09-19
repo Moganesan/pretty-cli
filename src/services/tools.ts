@@ -35,7 +35,9 @@ export class ToolsService {
 
   // Security utility: Get safe resolved path within working directory
   private getSafePath(filePath: string): string | null {
-    const resolvedPath = path.resolve(this.workingDir, filePath);
+    // Handle absolute paths by stripping leading slash
+    const normalizedPath = filePath.startsWith('/') ? filePath.slice(1) : filePath;
+    const resolvedPath = path.resolve(this.workingDir, normalizedPath);
     if (!resolvedPath.startsWith(this.workingDir)) {
       return null;
     }
@@ -281,7 +283,13 @@ export class ToolsService {
     toolCallId?: string;
   }): Promise<ToolResult> {
     try {
-      const dirPath = path.resolve(this.workingDir, params.path);
+      // Security check: Validate path is within working directory
+      const dirPath = this.getSafePath(params.path);
+      if (!dirPath) {
+        return {
+          content: `Security error: Path outside working directory not allowed`,
+        };
+      }
 
       if (!existsSync(dirPath)) {
         return {
@@ -389,7 +397,7 @@ export class ToolsService {
                 }
 
                 // Detect if pattern looks like regex (contains |, ^, $, [], etc.)
-                const isRegexPattern = /[|^$\[\]\\(){}*+?]/.test(pattern);
+                const isRegexPattern = /[|^$[\]\\(){}*+?]/.test(pattern);
 
                 // Always search content for text patterns (more useful for AI)
                 try {
@@ -418,7 +426,7 @@ export class ToolsService {
                           }
                         }
                       }
-                    } catch (regexError) {
+                    } catch {
                       // If regex is invalid, fall back to string search
                       const searchPattern = params.case_sensitive ? pattern : pattern.toLowerCase();
                       const searchContent = params.case_sensitive ? content : content.toLowerCase();
