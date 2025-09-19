@@ -192,27 +192,37 @@ class PrettyCLI {
 
       logger.info(`Loaded ${contextFiles.length} context files`);
 
-      // Generate AI response with progress
-      const { content, usage } = await ProgressUtils.withAIProgress(
-        async (updateProgress) => {
-          updateProgress(25, "Analyzing request...");
-          updateProgress(50, "Processing request...");
+      // Stream AI response in real time (fallback to non-stream if needed)
+      // streamed output is written directly to stdout
+      const isLocal = this.config.getModelProvider() === 'local';
+      const useStreaming = isLocal;
 
-          // Generate response
-          const result = await this.ai!.generateResponse(message, contextFiles);
+      let content: string;
+      let usage: TokenUsage;
 
-          updateProgress(100, "Response generated");
-          return result;
-        },
-        "AI processing"
-      );
+      if (useStreaming) {
+        process.stdout.write("\n");
+        process.stdout.write(chalk.green("🤖 Assistant (streaming):\n"));
+        const result = await this.ai!.streamResponse(
+          message,
+          contextFiles,
+          (token) => { process.stdout.write(token); }
+        );
+        content = result.content;
+        usage = result.usage;
+        process.stdout.write("\n");
+      } else {
+        const result = await this.ai!.generateResponse(message, contextFiles);
+        content = result.content;
+        usage = result.usage;
+        console.log(chalk.green("\n🤖 Assistant:"));
+        console.log(content);
+      }
 
       logger.info(
         `Token usage: ${usage.inputTokens} input, ${usage.outputTokens} output`
       );
 
-      console.log(chalk.green("\n🤖 Assistant:"));
-      console.log(content);
       console.log(
         chalk.gray(
           `\n📊 Tokens: ${usage.inputTokens} input, ${usage.outputTokens} output`
