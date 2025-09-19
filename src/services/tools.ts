@@ -27,12 +27,6 @@ export class ToolsService {
     this.workingDir = workingDir;
   }
 
-  // Security utility: Validate that a path is within the working directory
-  private validatePath(filePath: string): boolean {
-    const resolvedPath = path.resolve(this.workingDir, filePath);
-    return resolvedPath.startsWith(this.workingDir);
-  }
-
   // Security utility: Get safe resolved path within working directory
   private getSafePath(filePath: string): string | null {
     // Handle absolute paths by stripping leading slash
@@ -132,7 +126,13 @@ export class ToolsService {
     toolCallId?: string;
   }): Promise<ToolResult> {
     try {
-      const filePath = path.resolve(this.workingDir, params.file_path);
+      // Security check: Validate path is within working directory
+      const filePath = this.getSafePath(params.file_path);
+      if (!filePath) {
+        return {
+          content: `Security error: Path outside working directory not allowed`,
+        };
+      }
       
       if (existsSync(filePath)) {
         const stats = await stat(filePath);
@@ -223,15 +223,11 @@ export class ToolsService {
         };
       }
 
-      // Validate paths to prevent path traversal attacks
-      const sourcePath = path.resolve(this.workingDir, source);
-      const destPath = path.resolve(this.workingDir, destination);
-
-      // Security check: Ensure paths are within working directory
-      if (
-        !sourcePath.startsWith(this.workingDir) ||
-        !destPath.startsWith(this.workingDir)
-      ) {
+      // Security check: Validate paths are within working directory
+      const sourcePath = this.getSafePath(source);
+      const destPath = this.getSafePath(destination);
+      
+      if (!sourcePath || !destPath) {
         return {
           content: `Security error: Path outside working directory not allowed`,
         };
@@ -386,14 +382,34 @@ export class ToolsService {
                 // Check include/exclude patterns
                 const relativePath = path.relative(this.workingDir, fullPath);
                 
-                // Apply include pattern if specified
-                if (params.include_pattern && !relativePath.match(new RegExp(params.include_pattern))) {
-                  continue;
+                // Apply include pattern if specified (convert glob to regex)
+                if (params.include_pattern) {
+                  const globToRegex = (glob: string) => {
+                    return glob
+                      .replace(/\./g, '\\.')  // Escape dots
+                      .replace(/\*/g, '.*')   // Convert * to .*
+                      .replace(/\?/g, '.')    // Convert ? to .
+                      + '$';                  // Anchor to end
+                  };
+                  const includeRegex = new RegExp(globToRegex(params.include_pattern));
+                  if (!relativePath.match(includeRegex)) {
+                    continue;
+                  }
                 }
                 
-                // Apply exclude pattern if specified
-                if (params.exclude_pattern && relativePath.match(new RegExp(params.exclude_pattern))) {
-                  continue;
+                // Apply exclude pattern if specified (convert glob to regex)
+                if (params.exclude_pattern) {
+                  const globToRegex = (glob: string) => {
+                    return glob
+                      .replace(/\./g, '\\.')  // Escape dots
+                      .replace(/\*/g, '.*')   // Convert * to .*
+                      .replace(/\?/g, '.')    // Convert ? to .
+                      + '$';                  // Anchor to end
+                  };
+                  const excludeRegex = new RegExp(globToRegex(params.exclude_pattern));
+                  if (relativePath.match(excludeRegex)) {
+                    continue;
+                  }
                 }
 
                 // Detect if pattern looks like regex (contains |, ^, $, [], etc.)
@@ -886,11 +902,9 @@ export class ToolsService {
     toolCallId?: string;
   }): Promise<ToolResult> {
     try {
-      // Validate path to prevent path traversal attacks
-      const filePath = path.resolve(this.workingDir, params.file_path);
-
-      // Security check: Ensure path is within working directory
-      if (!filePath.startsWith(this.workingDir)) {
+      // Security check: Validate path is within working directory
+      const filePath = this.getSafePath(params.file_path);
+      if (!filePath) {
         return {
           content: `Security error: Path outside working directory not allowed`,
         };
@@ -941,11 +955,11 @@ export class ToolsService {
     toolCallId?: string;
   }): Promise<ToolResult> {
     try {
-      const dirPath = path.resolve(this.workingDir, params.directory_path);
       const force = params.force !== false; // Default to true
-
-      // Security check: Ensure path is within working directory
-      if (!dirPath.startsWith(this.workingDir)) {
+      
+      // Security check: Validate path is within working directory
+      const dirPath = this.getSafePath(params.directory_path);
+      if (!dirPath) {
         return {
           content: `Security error: Path outside working directory not allowed`,
         };
@@ -1055,7 +1069,13 @@ export class ToolsService {
     toolCallId?: string;
   }): Promise<ToolResult> {
     try {
-      const filePath = path.resolve(this.workingDir, params.file_path);
+      // Security check: Validate path is within working directory
+      const filePath = this.getSafePath(params.file_path);
+      if (!filePath) {
+        return {
+          content: `Security error: Path outside working directory not allowed`,
+        };
+      }
 
       if (!existsSync(filePath)) {
         return {

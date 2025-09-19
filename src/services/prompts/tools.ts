@@ -22,15 +22,15 @@ export const tools = [
       properties: {
         query: {
           type: "string",
-          description: "Search query pattern. Can be plain text or regex (e.g., 'Footer|footer', '^import', 'component.*tsx$')",
+          description: "Search query pattern. Can be plain text (e.g., 'Footer', 'import React') or regex (e.g., 'Footer|footer', '^import', 'component.*tsx$'). For simple searches, use plain text first.",
         },
         include_pattern: {
           type: "string",
-          description: "File pattern to include (optional)",
+          description: "Glob pattern for files to include (e.g., '*.tsx', '*.ts', '*.js'). Uses glob patterns, not regex.",
         },
         exclude_pattern: {
           type: "string",
-          description: "File pattern to exclude (optional)",
+          description: "Glob pattern for files to exclude (e.g., '*.test.ts', 'node_modules/*'). Uses glob patterns, not regex.",
         },
         case_sensitive: {
           type: "boolean",

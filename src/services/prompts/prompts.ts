@@ -130,10 +130,12 @@ export const SystemPrompt:any = "# Pretty AI System Prompt" +
 	"4. If not found, try variations or broader search terms" +
 	" " +
 	"**SEARCH TIPS**: " +
-	"- Use exact text: `pretty-search-files(\"Emma Rodriguez\")`" +
+	"- Use exact text first: `pretty-search-files(\"Footer\")`" +
+	"- For simple searches, avoid complex regex: use \"Footer\" instead of \"Footer|footer\"" +
 	"- Try partial matches: `pretty-search-files(\"Emma\")`" +
-	"- Use case variations: `pretty-search-files(\"emma\")`" +
-	"- The tool searches BOTH filenames AND file content automatically" +
+	"- Use case-insensitive by default: `pretty-search-files(\"footer\", case_sensitive=false)`" +
+	"- Only use regex for complex patterns: `pretty-search-files(\"^import.*React\")`" +
+	"- The tool searches file content (not just filenames)" +
 	" " +
 	"**AVAILABLE TOOLS FOR TEXT CHANGES**: " +
 	"- `pretty-search-files`: Find files containing specific text" +

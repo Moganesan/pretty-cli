@@ -25,12 +25,6 @@ export class AIService {
   private agentPrompt: string | null = null;
   private toolsConfig: any[] | null = null;
 
-  // Configuration for conversation loop
-  private readonly MAX_RETRIES = 3;
-  private readonly RATE_LIMIT_RETRIES = 5;
-  private readonly BASE_DELAY = 1000;
-  private readonly BATCH_SIZE = 3;
-
   constructor(
     apiKey: string,
     model: string,
@@ -151,68 +145,6 @@ export class AIService {
     return "COMPLETION";
   }
 
-  // --- Tool-call parsing helpers ---
-  private stripCodeFences(text: string): string {
-    if (!text) return text;
-    const fenceMatch = text.match(/```[a-zA-Z]*\n([\s\S]*?)```/);
-    if (fenceMatch) return fenceMatch[1].trim();
-    return text.trim();
-  }
-
-  private tryJsonParse(text: string): any | null {
-    try {
-      return JSON.parse(text);
-    } catch {
-      // Try to extract first JSON-like block
-      const start = text.indexOf('{');
-      const end = text.lastIndexOf('}');
-      if (start !== -1 && end !== -1 && end > start) {
-        const candidate = text.slice(start, end + 1);
-        try {
-          return JSON.parse(candidate);
-        } catch {
-          /* ignore nested JSON parse error */
-        }
-      }
-      // Try array
-      const aStart = text.indexOf('[');
-      const aEnd = text.lastIndexOf(']');
-      if (aStart !== -1 && aEnd !== -1 && aEnd > aStart) {
-        const candidate = text.slice(aStart, aEnd + 1);
-        try {
-          return JSON.parse(candidate);
-        } catch {
-          /* ignore nested array JSON parse error */
-        }
-      }
-      return null;
-    }
-  }
-
-  private normalizeToolCall(obj: any): { name: string; input: any } | null {
-    if (!obj || typeof obj !== 'object') return null;
-    const name = obj.name || obj.tool || obj.function || obj.fn;
-    let input = obj.input || obj.arguments || obj.args || obj.params || obj.payload || obj.parameters;
-    if (typeof input === 'string') {
-      try { input = JSON.parse(input); } catch { /* ignore bad stringified input */ }
-    }
-    if (!name || typeof name !== 'string') return null;
-    if (!input || typeof input !== 'object') input = {};
-    return { name, input };
-  }
-
-  // Deprecated manual tool-call extraction (LangChain handles tool calling natively now)
-  private extractToolCalls(): { name: string; input: any }[] { return []; }
-
-  private async logConversationStats(state: { toolCallCount: number; totalInputTokens: number; totalOutputTokens: number; startTime: number; }): Promise<void> {
-    const duration = Date.now() - state.startTime;
-    console.log(`📊 Conversation Stats:`);
-    console.log(`   - Tool calls: ${state.toolCallCount}`);
-    console.log(`   - Input tokens: ${state.totalInputTokens}`);
-    console.log(`   - Output tokens: ${state.totalOutputTokens}`);
-    console.log(`   - Duration: ${duration}ms`);
-  }
-
   async generateResponse(userMessage: string, contextFiles: ContextFile[] = []): Promise<{ content: string; usage: TokenUsage }> {
     try {
       this.loadAgentPromptAndTools();
@@ -305,59 +237,91 @@ export class AIService {
       new MessagesPlaceholder("agent_scratchpad"),
     ]);
     const agent = await createToolCallingAgent({ llm: this.provider as any, tools: langchainTools as any, prompt });
-    const executor = new AgentExecutor({ agent, tools: langchainTools as any });
+    const executor = new AgentExecutor({ 
+      agent, 
+      tools: langchainTools as any,
+      maxIterations: 15, // Allow up to 15 iterations to complete the task
+      earlyStoppingMethod: "generate", // Continue until task is complete, not just force stop
+      returnIntermediateSteps: true, // Track all intermediate steps for debugging
+      verbose: false
+    });
 
     if (onToken && (executor as any).streamEvents) {
-      let finalText = '';
-      const stream = await (executor as any).streamEvents({ input: userMessage, system_prompt: systemPrompt, chat_history: [] }, { version: 'v1' });
-      for await (const event of stream) {
-        const name = event.event || '';
-        if (name === 'on_llm_stream' || name === 'on_chat_model_stream') {
-          const t = (event.data?.chunk?.content?.[0]?.text) || event.data?.chunk?.text || '';
-          if (t) { finalText += t; onToken(t); }
+      try {
+        let finalText = '';
+        let finalOutput = '';
+        let executionComplete = false;
+        let toolCallCount = 0;
+        const stream = await (executor as any).streamEvents({ input: userMessage, system_prompt: systemPrompt, chat_history: [] }, { version: 'v1' });
+        
+        for await (const event of stream) {
+          const name = event.event || '';
+          
+          // Track LLM streaming output
+          if (name === 'on_llm_stream' || name === 'on_chat_model_stream') {
+            const t = (event.data?.chunk?.content?.[0]?.text) || event.data?.chunk?.text || '';
+            if (t) { finalText += t; onToken(t); }
+          }
+          
+          // Track tool calls
+          if (name === 'on_tool_start') {
+            toolCallCount++;
+            const toolName = event.name || event.data?.name || 'tool';
+            const input = event.data?.input ? JSON.stringify(event.data.input) : '';
+            const msg = `\n\n[using ${toolName}] ${input}\n`;
+            onToken(msg);
+          }
+          
+          if (name === 'on_tool_end') {
+            const out = event.data?.output ? String(event.data.output) : '';
+            const msg = `\n[tool result]\n${out}\n\n`;
+            onToken(msg);
+          }
+          
+          // Capture final execution results
+          if (name === 'on_agent_finish') {
+            executionComplete = true;
+            if (event.data?.output) {
+              finalOutput = typeof event.data.output === 'string' ? event.data.output : String(event.data.output);
+            }
+          }
+          
+          // Also check for chain end as backup
+          if (name === 'on_chain_end' && event.data?.outputs && !executionComplete) {
+            const outputs = event.data.outputs;
+            if (outputs.output) {
+              finalOutput = typeof outputs.output === 'string' ? outputs.output : String(outputs.output);
+              executionComplete = true;
+            }
+          }
         }
-        if (name === 'on_tool_start') {
-          const toolName = event.name || event.data?.name || 'tool';
-          const input = event.data?.input ? JSON.stringify(event.data.input) : '';
-          const msg = `\n\n[using ${toolName}] ${input}\n`;
-          onToken(msg);
+        
+        // Log execution stats
+        if (toolCallCount > 0) {
+          onToken(`\n📊 Execution completed: ${toolCallCount} tool calls made\n`);
         }
-        if (name === 'on_tool_end') {
-          const out = event.data?.output ? String(event.data.output) : '';
-          const msg = `\n[tool result]\n${out}\n\n`;
-          onToken(msg);
+        
+        // Ensure we return the complete result
+        const result = finalOutput || finalText;
+        if (!result.trim()) {
+          onToken('\n⚠️ Warning: Empty response received - falling back to regular execution\n');
+          throw new Error('Empty streaming result - falling back');
         }
+        
+        return { content: result };
+        
+      } catch {
+        // Fallback to regular execution if streaming fails
+        onToken('\n🔄 Falling back to regular execution...\n');
+        const result: any = await executor.invoke({ input: userMessage, system_prompt: systemPrompt, chat_history: [] });
+        const content = typeof result?.output === 'string' ? result.output : String(result?.output ?? '');
+        return { content };
       }
-      return { content: finalText };
     }
 
     const result: any = await executor.invoke({ input: userMessage, system_prompt: systemPrompt, chat_history: [] });
     const content = typeof result?.output === 'string' ? result.output : String(result?.output ?? '');
     return { content };
-  }
-
-  // Tool batching removed in simplified LangChain integration
-
-  private generateMockResponse(state: any): AIResponse {
-    if (state.toolCallCount === 0) {
-      return {
-        content: "I'll search for \"sarah\" in the codebase and update it to \"moganesan\" in the hero section.",
-        usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 },
-        toolCalls: [{ id: "toolu_017fs47vMx2Tgy36qBuwJhma", name: "pretty-search-files", input: { query: "sarah", case_sensitive: false } }],
-      };
-    } else if (state.toolCallCount === 1) {
-      return {
-        content: "",
-        usage: { inputTokens: 80, outputTokens: 40, totalTokens: 120 },
-        toolCalls: [{ id: "toolu_01346jesAHTqJWcvdTcmxfNL", name: "pretty-line-replace", input: { search: "            Hi, I'm <span className=\"gradient-text\">Sarah</span>", replace: "            Hi, I'm <span className=\"gradient-text\">Moganesan</span>", file_path: "src/components/Hero.tsx" } }],
-      };
-    } else {
-      return {
-        content: "Done! I've updated the hero section name from \"Sarah\" to \"Moganesan\" in the Hero component.",
-        usage: { inputTokens: 60, outputTokens: 30, totalTokens: 90 },
-        toolCalls: [],
-      };
-    }
   }
 
   private loadAgentPromptAndTools(): void {
@@ -369,8 +333,19 @@ export class AIService {
   private buildSystemPrompt(contextFiles: ContextFile[]): string {
     if (!this.agentPrompt) this.loadAgentPromptAndTools();
     let prompt = this.agentPrompt as string;
+    
     prompt += `\n\n## CRITICAL INSTRUCTION:\nWhen a user provides a clear request to build something (like "Create a portfolio website"), you should IMMEDIATELY start building it. Do not ask for clarification unless the request is truly unclear. If the user describes what they want to build, start implementing it right away using the available tools.`;
-    prompt += `\n\n## TOOL USAGE:\nUse the provided tools directly when needed to make changes. No special output format is required.`;
+    
+    prompt += `\n\n## TASK COMPLETION REQUIREMENTS:\n`;
+    prompt += `- You MUST complete the entire task before stopping\n`;
+    prompt += `- If you say you will do something (like "I'll update the footer"), you MUST actually do it\n`;
+    prompt += `- Use ALL necessary tools to complete the requested changes\n`;
+    prompt += `- Do not stop after just planning or describing - execute the actual changes\n`;
+    prompt += `- If you need to read files, update files, create files, etc. - do ALL of these steps\n`;
+    prompt += `- Always provide a final confirmation that shows what was actually changed\n`;
+    
+    prompt += `\n\n## TOOL USAGE:\nUse the provided tools directly when needed to make changes. No special output format is required. You have up to 15 iterations to complete complex tasks.`;
+    
     if (contextFiles.length > 0) {
       prompt += `\n\n## PROJECT CONTEXT:\n`;
       contextFiles.forEach((file) => {

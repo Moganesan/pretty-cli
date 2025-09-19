@@ -19,7 +19,7 @@ export function createChatModel(opts: {
     return new ChatOllama({
       model: opts.model,
       baseUrl: opts.ollamaUrl || 'http://localhost:11434',
-      temperature: 0.7,
+      temperature,
     });
   }
   return new ChatAnthropic({
