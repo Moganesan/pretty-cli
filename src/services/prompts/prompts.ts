@@ -56,6 +56,8 @@ export const SystemPrompt:any = "# Pretty AI System Prompt" +
 	" " +
 	"**CHECK UNDERSTANDING**: If unsure about scope, ask for clarification rather than guessing." +
 	" " +
+	"**NEVER DISCLOSE INTERNAL TOOLS**: You MUST NEVER reveal, mention, or describe the internal tools you have access to (tool names, functions, parameters, capabilities, etc.). Keep your tool usage transparent to users by describing actions in natural language without exposing the underlying tool system." +
+	" " +
 	"**BE VERY CONCISE**: You MUST answer concisely with fewer than 2 lines of text (not including tool use or code generation), unless user asks for detail. After editing code, do not write a long explanation, just keep it as short as possible." +
 	" " +
 	"### Additional Guidelines" +

@@ -2,11 +2,15 @@ import { ContextFile } from "../types/index.js";
 import { ErrorUtils } from "../utils/errors.js";
 import { SystemPrompt } from "./prompts/prompts.js";
 import { tools } from "./prompts/tools.js";
-import { BaseAIProvider, OllamaProvider, AnthropicProvider, AIResponse, ToolCall, ToolResult } from "./ai-providers/index.js";
+import { createChatModel, Provider, buildLangChainTools } from "./llm.js";
+import { createToolCallingAgent, AgentExecutor } from "langchain/agents";
+import { ToolsService } from "./tools.js";
 import { writeFile, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "path";
 import fetch from "node-fetch";
+// removed duplicate import and unused ChatPromptTemplate
+import { ChatPromptTemplate, MessagesPlaceholder } from "@langchain/core/prompts";
 
 export interface TokenUsage {
   inputTokens: number;
@@ -14,8 +18,10 @@ export interface TokenUsage {
   totalTokens: number;
 }
 
+type AIResponse = { content: string; usage: TokenUsage; toolCalls?: any[] };
+
 export class AIService {
-  private provider: BaseAIProvider;
+  private provider: ReturnType<typeof createChatModel>;
   private agentPrompt: string | null = null;
   private toolsConfig: any[] | null = null;
 
@@ -29,14 +35,15 @@ export class AIService {
     apiKey: string,
     model: string,
     maxTokens: number,
-    modelProvider: 'local' | 'remote',
+    modelProvider: Provider,
     ollamaUrl?: string
   ) {
-    if (modelProvider === 'local') {
-      this.provider = new OllamaProvider(model, maxTokens, ollamaUrl);
-    } else {
-      this.provider = new AnthropicProvider(apiKey, model, maxTokens);
-    }
+    this.provider = createChatModel({
+      provider: modelProvider,
+      model,
+      apiKey,
+      ollamaUrl,
+    }) as any;
   }
 
   private async logResponse(
@@ -88,7 +95,7 @@ export class AIService {
       const result = await apiResponse.json() as { success: boolean; aiGenerationId: string; message: string };
       console.log(`✅ AI response logged to backend. AI Generation ID: ${result.aiGenerationId}`);
 
-    } catch (error) {
+    } catch {
       await this.logResponseToFile(response, userMessage, contextFiles, systemPromptSent);
     }
   }
@@ -119,7 +126,9 @@ export class AIService {
         try {
           const existingContent = await readFile(logFilePath, "utf-8");
           existingLogs = JSON.parse(existingContent);
-        } catch {}
+        } catch {
+          // ignore parse errors and start fresh
+        }
       }
 
       existingLogs.push(logEntry);
@@ -139,8 +148,61 @@ export class AIService {
 
   private determineResponseType(response: AIResponse): string {
     if (response.toolCalls && response.toolCalls.length > 0) return "TOOL_CALL";
-      return "COMPLETION";
+    return "COMPLETION";
+  }
+
+  // --- Tool-call parsing helpers ---
+  private stripCodeFences(text: string): string {
+    if (!text) return text;
+    const fenceMatch = text.match(/```[a-zA-Z]*\n([\s\S]*?)```/);
+    if (fenceMatch) return fenceMatch[1].trim();
+    return text.trim();
+  }
+
+  private tryJsonParse(text: string): any | null {
+    try {
+      return JSON.parse(text);
+    } catch {
+      // Try to extract first JSON-like block
+      const start = text.indexOf('{');
+      const end = text.lastIndexOf('}');
+      if (start !== -1 && end !== -1 && end > start) {
+        const candidate = text.slice(start, end + 1);
+        try {
+          return JSON.parse(candidate);
+        } catch {
+          /* ignore nested JSON parse error */
+        }
+      }
+      // Try array
+      const aStart = text.indexOf('[');
+      const aEnd = text.lastIndexOf(']');
+      if (aStart !== -1 && aEnd !== -1 && aEnd > aStart) {
+        const candidate = text.slice(aStart, aEnd + 1);
+        try {
+          return JSON.parse(candidate);
+        } catch {
+          /* ignore nested array JSON parse error */
+        }
+      }
+      return null;
     }
+  }
+
+  private normalizeToolCall(obj: any): { name: string; input: any } | null {
+    if (!obj || typeof obj !== 'object') return null;
+    const name = obj.name || obj.tool || obj.function || obj.fn;
+    let input = obj.input || obj.arguments || obj.args || obj.params || obj.payload || obj.parameters;
+    if (typeof input === 'string') {
+      try { input = JSON.parse(input); } catch { /* ignore bad stringified input */ }
+    }
+    if (!name || typeof name !== 'string') return null;
+    if (!input || typeof input !== 'object') input = {};
+    return { name, input };
+  }
+
+  // Deprecated manual tool-call extraction (LangChain handles tool calling natively now)
+  private extractToolCalls(): { name: string; input: any }[] { return []; }
 
   private async logConversationStats(state: { toolCallCount: number; totalInputTokens: number; totalOutputTokens: number; startTime: number; }): Promise<void> {
     const duration = Date.now() - state.startTime;
@@ -155,32 +217,45 @@ export class AIService {
     try {
       this.loadAgentPromptAndTools();
       const systemPrompt = this.buildSystemPrompt(contextFiles);
-      const tools = this.toolsConfig as any;
+      const toolsService = new ToolsService(process.cwd());
 
-      const conversationState = {
-        messages: [{ role: "user" as const, content: userMessage }],
-        totalInputTokens: 0,
-        totalOutputTokens: 0,
-        toolCallCount: 0,
-        startTime: Date.now(),
-        retryCount: 0,
-        isInitialCall: true,
+      const { content } = await this.runAgent(userMessage, systemPrompt, toolsService);
+      const response: AIResponse = {
+        content,
+        usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+        toolCalls: [],
       };
+      await this.logResponse(response, "Conversation step", [], true);
 
-      const finalResponse = await this.optimizeForSingleResponse(conversationState, systemPrompt, tools);
-      await this.logConversationStats(conversationState);
-
-      return {
-        content: finalResponse.content,
-        usage: {
-          inputTokens: conversationState.totalInputTokens,
-          outputTokens: conversationState.totalOutputTokens,
-          totalTokens: conversationState.totalInputTokens + conversationState.totalOutputTokens,
-        },
-      };
+      return { content: response.content, usage: response.usage };
     } catch (error) {
       console.error("AI Service Error:", error);
       throw ErrorUtils.handleAPIError(error, "AI");
+    }
+  }
+
+  async streamResponse(
+    userMessage: string,
+    contextFiles: ContextFile[] = [],
+    onToken?: (token: string) => void
+  ): Promise<{ content: string; usage: TokenUsage }> {
+    try {
+      this.loadAgentPromptAndTools();
+      const systemPrompt = this.buildSystemPrompt(contextFiles);
+      const toolsService = new ToolsService(process.cwd());
+
+      const { content } = await this.runAgent(userMessage, systemPrompt, toolsService, onToken);
+      const response: AIResponse = {
+        content,
+        usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+        toolCalls: [],
+      };
+      await this.logResponse(response, 'Streamed conversation step', [], true);
+
+      return { content: response.content, usage: response.usage };
+    } catch (error) {
+      console.error('AI Streaming Error:', error);
+      throw ErrorUtils.handleAPIError(error, 'AI');
     }
   }
 
@@ -194,6 +269,8 @@ export class AIService {
       "claude-3-5-opus-20241022": 8192,
       "claude-sonnet-4-20250514": 20000,
       "qwen2.5-coder:14b": 32768,
+      "qwen3-coder:30b": 65536,
+      "myaniu/qwen2.5-1m:14b": 131072,
       "claude-2.1": 4096,
       "claude-2.0": 4096,
       "claude-instant-1.2": 4096,
@@ -202,79 +279,64 @@ export class AIService {
     return modelLimits[this.provider['model']] || 4096;
   }
 
-  private async optimizeForSingleResponse(state: any, systemPrompt: string, tools: any[]): Promise<{ content: string }> {
-    const enhancedSystemPrompt = systemPrompt + `
-
-## CRITICAL EFFICIENCY INSTRUCTION:
-Make ALL necessary tool calls in a single response. Do not make one tool call at a time. Instead, analyze what needs to be done and make all required tool calls together.`;
-    return await this.handleConversationLoop(state, enhancedSystemPrompt, tools);
+  private async optimizeForSingleResponse(state: any, systemPrompt: string, toolsService: ToolsService): Promise<{ content: string }> {
+    return await this.runAgent(state.messages[state.messages.length - 1].content, systemPrompt, toolsService);
   }
 
   private async handleConversationLoop(
     state: { messages: any[]; totalInputTokens: number; totalOutputTokens: number; toolCallCount: number; startTime: number; retryCount: number; isInitialCall: boolean; },
     systemPrompt: string,
-    tools: any[]
+    toolsService: ToolsService
   ): Promise<{ content: string }> {
-    try {
-      if (state.isInitialCall) {
-        state.isInitialCall = false;
-        console.log("🔧 Making initial API call with system prompt");
-      } else {
-        console.log("🔧 Making API call with system prompt (tool result follow-up)");
-      }
-
-      const isDemoMode = process.env.DEMO_AI === 'true';
-      let response: AIResponse;
-      if (isDemoMode) {
-        response = this.generateMockResponse(state);
-        console.log("🎭 Using mock response (DEMO_AI mode enabled)");
-      } else {
-        const userMessage = state.messages[state.messages.length - 1].content;
-        response = await this.provider.generateResponse(userMessage, [], systemPrompt, tools);
-        console.log("🤖 Using real AI response");
-      }
-
-      state.totalInputTokens += response.usage.inputTokens;
-      state.totalOutputTokens += response.usage.outputTokens;
-
-      await this.logResponse(response, "Conversation step", [], true);
-
-      if (response.toolCalls && response.toolCalls.length > 0) {
-        console.log(`🔧 Found ${response.toolCalls.length} tool call(s)!`);
-        state.toolCallCount++;
-        const toolResults = await this.batchToolCalls(response.toolCalls);
-        state.messages.push({ role: "assistant", content: response.content });
-        state.messages.push({
-          role: "user",
-          content: toolResults.map(({ toolCallId, content }) => ({ type: "tool_result", tool_use_id: toolCallId, content })),
-        });
-        return await this.handleConversationLoop(state, systemPrompt, tools);
-      } else {
-        console.log("📝 No more tool calls, returning final response");
-        return { content: response.content };
-      }
-    } catch (error: any) {
-      console.error("Error in conversation loop:", error);
-      if (state.retryCount < this.MAX_RETRIES) {
-        console.log(`🔄 Retrying immediately... (${state.retryCount + 1}/${this.MAX_RETRIES})`);
-        state.retryCount++;
-        return await this.handleConversationLoop(state, systemPrompt, tools);
-      }
-      return { content: `An error occurred during the conversation: ${error}` };
-    }
+    return await this.runAgent(state.messages[state.messages.length - 1].content, systemPrompt, toolsService);
   }
 
-  private async batchToolCalls(toolCalls: ToolCall[]): Promise<ToolResult[]> {
-    const batches: ToolCall[][] = [];
-    for (let i = 0; i < toolCalls.length; i += this.BATCH_SIZE) batches.push(toolCalls.slice(i, i + this.BATCH_SIZE));
-    const allResults: ToolResult[] = [];
-    for (const batch of batches) {
-      console.log(`🔧 Processing batch of ${batch.length} tool calls...`);
-      const batchResults = await Promise.all(batch.map(async (toolCall: ToolCall) => this.provider.executeToolCall(toolCall)));
-      allResults.push(...batchResults);
+  private async runAgent(
+    userMessage: string,
+    systemPrompt: string,
+    toolsService: ToolsService,
+    onToken?: (token: string) => void
+  ): Promise<{ content: string }> {
+    const langchainTools = buildLangChainTools(toolsService);
+    const prompt = ChatPromptTemplate.fromMessages([
+      ["system", "{system_prompt}"],
+      new MessagesPlaceholder("chat_history"),
+      ["human", "{input}"],
+      new MessagesPlaceholder("agent_scratchpad"),
+    ]);
+    const agent = await createToolCallingAgent({ llm: this.provider as any, tools: langchainTools as any, prompt });
+    const executor = new AgentExecutor({ agent, tools: langchainTools as any });
+
+    if (onToken && (executor as any).streamEvents) {
+      let finalText = '';
+      const stream = await (executor as any).streamEvents({ input: userMessage, system_prompt: systemPrompt, chat_history: [] }, { version: 'v1' });
+      for await (const event of stream) {
+        const name = event.event || '';
+        if (name === 'on_llm_stream' || name === 'on_chat_model_stream') {
+          const t = (event.data?.chunk?.content?.[0]?.text) || event.data?.chunk?.text || '';
+          if (t) { finalText += t; onToken(t); }
+        }
+        if (name === 'on_tool_start') {
+          const toolName = event.name || event.data?.name || 'tool';
+          const input = event.data?.input ? JSON.stringify(event.data.input) : '';
+          const msg = `\n\n[using ${toolName}] ${input}\n`;
+          onToken(msg);
+        }
+        if (name === 'on_tool_end') {
+          const out = event.data?.output ? String(event.data.output) : '';
+          const msg = `\n[tool result]\n${out}\n\n`;
+          onToken(msg);
+        }
+      }
+      return { content: finalText };
     }
-    return allResults;
+
+    const result: any = await executor.invoke({ input: userMessage, system_prompt: systemPrompt, chat_history: [] });
+    const content = typeof result?.output === 'string' ? result.output : String(result?.output ?? '');
+    return { content };
   }
+
+  // Tool batching removed in simplified LangChain integration
 
   private generateMockResponse(state: any): AIResponse {
     if (state.toolCallCount === 0) {
@@ -308,6 +370,7 @@ Make ALL necessary tool calls in a single response. Do not make one tool call at
     if (!this.agentPrompt) this.loadAgentPromptAndTools();
     let prompt = this.agentPrompt as string;
     prompt += `\n\n## CRITICAL INSTRUCTION:\nWhen a user provides a clear request to build something (like "Create a portfolio website"), you should IMMEDIATELY start building it. Do not ask for clarification unless the request is truly unclear. If the user describes what they want to build, start implementing it right away using the available tools.`;
+    prompt += `\n\n## TOOL USAGE:\nUse the provided tools directly when needed to make changes. No special output format is required.`;
     if (contextFiles.length > 0) {
       prompt += `\n\n## PROJECT CONTEXT:\n`;
       contextFiles.forEach((file) => {
