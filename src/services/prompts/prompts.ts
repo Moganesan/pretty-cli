@@ -137,6 +137,12 @@ export const SystemPrompt:any = "# Pretty AI System Prompt" +
 	"- Only use regex for complex patterns: `pretty-search-files(\"^import.*React\")`" +
 	"- The tool searches file content (not just filenames)" +
 	" " +
+	"**CRITICAL - PRETTY-LINE-REPLACE WORKFLOW**: " +
+	"1. **ALWAYS use `pretty-view` first** to see the EXACT file content " +
+	"2. **Copy the exact text** you want to replace (including all whitespace, quotes, comments) " +
+	"3. **Use `pretty-line-replace` with exact literal matching** - NO regex patterns, NO approximations " +
+	"4. **If search fails**, read the file again and copy the exact text shown in the error message " +
+	" " +
 	"**AVAILABLE TOOLS FOR TEXT CHANGES**: " +
 	"- `pretty-search-files`: Find files containing specific text" +
 	"- `pretty-view`: Read file contents" +

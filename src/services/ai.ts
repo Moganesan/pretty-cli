@@ -241,9 +241,9 @@ export class AIService {
       agent, 
       tools: langchainTools as any,
       maxIterations: 15, // Allow up to 15 iterations to complete the task
-      earlyStoppingMethod: "generate", // Continue until task is complete, not just force stop
+      earlyStoppingMethod: "force", // Force continue - don't let agent decide to stop early
       returnIntermediateSteps: true, // Track all intermediate steps for debugging
-      verbose: false
+      verbose: false // Keep verbose off to avoid tool call parsing issues
     });
 
     if (onToken && (executor as any).streamEvents) {
@@ -256,6 +256,11 @@ export class AIService {
         
         for await (const event of stream) {
           const name = event.event || '';
+          
+          // DEBUG: Log all events to understand execution flow
+          if (name && !['on_llm_stream', 'on_chat_model_stream'].includes(name)) {
+            onToken(`\n🔍 DEBUG: Event '${name}' | Tools so far: ${toolCallCount}\n`);
+          }
           
           // Track LLM streaming output
           if (name === 'on_llm_stream' || name === 'on_chat_model_stream') {
@@ -270,28 +275,78 @@ export class AIService {
             const input = event.data?.input ? JSON.stringify(event.data.input) : '';
             const msg = `\n\n[using ${toolName}] ${input}\n`;
             onToken(msg);
+            onToken(`🔍 DEBUG: Event 'on_tool_start' | Tools so far: ${toolCallCount}`);
           }
           
           if (name === 'on_tool_end') {
             const out = event.data?.output ? String(event.data.output) : '';
             const msg = `\n[tool result]\n${out}\n\n`;
             onToken(msg);
+            
+            // Check for tool call failures and don't count them toward completion
+            if (out.includes('Malformed args') || 
+                out.includes('Error:') ||
+                out.includes('Failed:') ||
+                out.includes('Invalid tool call')) {
+              onToken(`🔍 DEBUG: Tool call failed - not counting toward completion\n`);
+              toolCallCount = Math.max(0, toolCallCount - 1);
+            }
+            onToken(`🔍 DEBUG: Event 'on_tool_end' | Tools so far: ${toolCallCount}`);
           }
           
-          // Capture final execution results
+          // Capture final execution results - but be more conservative
           if (name === 'on_agent_finish') {
-            executionComplete = true;
-            if (event.data?.output) {
-              finalOutput = typeof event.data.output === 'string' ? event.data.output : String(event.data.output);
+            onToken(`\n🔍 DEBUG: on_agent_finish triggered with ${toolCallCount} tool calls\n`);
+            // Only mark as complete if the output indicates actual completion
+            // Don't just count tool calls - check if agent says it's done
+            const output = event.data?.output || '';
+            const outputLower = output.toLowerCase();
+            const indicatesCompletion = outputLower.includes('successfully') || 
+                                       outputLower.includes('completed') || 
+                                       outputLower.includes('done') ||
+                                       outputLower.includes('added') ||
+                                       outputLower.includes('updated');
+            const stillPlanning = outputLower.includes('let me') || 
+                                 outputLower.includes("i'll") || 
+                                 outputLower.includes('will proceed') ||
+                                 outputLower.includes('make these changes');
+            
+            // With earlyStoppingMethod: "force", be very conservative about completion
+            // Only accept completion if we have strong success indicators AND sufficient tool calls
+            if (indicatesCompletion && !stillPlanning && toolCallCount >= 2) {
+              executionComplete = true;
+              finalOutput = typeof output === 'string' ? output : String(output);
+              onToken(`\n🔍 DEBUG: Accepting completion - agent indicates task is done with ${toolCallCount} tool calls\n`);
+            } else {
+              onToken(`\n🔍 DEBUG: Ignoring premature on_agent_finish - agent still planning (${stillPlanning}), no success indication (${!indicatesCompletion}), or insufficient tool calls (${toolCallCount})\n`);
             }
           }
           
-          // Also check for chain end as backup
+          // Also check for chain end as backup - but only accept real completion
           if (name === 'on_chain_end' && event.data?.outputs && !executionComplete) {
+            onToken(`\n🔍 DEBUG: on_chain_end triggered with ${toolCallCount} tool calls\n`);
             const outputs = event.data.outputs;
             if (outputs.output) {
-              finalOutput = typeof outputs.output === 'string' ? outputs.output : String(outputs.output);
-              executionComplete = true;
+              const output = typeof outputs.output === 'string' ? outputs.output : String(outputs.output);
+              const outputLower = output.toLowerCase();
+              const indicatesCompletion = outputLower.includes('successfully') || 
+                                         outputLower.includes('completed') || 
+                                         outputLower.includes('done') ||
+                                         outputLower.includes('added') ||
+                                         outputLower.includes('updated');
+              const stillPlanning = outputLower.includes('let me') || 
+                                   outputLower.includes("i'll") || 
+                                   outputLower.includes('will proceed') ||
+                                   outputLower.includes('make these changes');
+              
+              // With earlyStoppingMethod: "force", require strong completion indicators
+              if (indicatesCompletion && !stillPlanning && toolCallCount >= 2) {
+                finalOutput = output;
+                executionComplete = true;
+                onToken(`\n🔍 DEBUG: Accepting completion from chain end - task appears done with ${toolCallCount} tool calls\n`);
+              } else {
+                onToken(`\n🔍 DEBUG: Ignoring chain end - agent still working (${stillPlanning}), no success indication (${!indicatesCompletion}), or insufficient tool calls (${toolCallCount})\n`);
+              }
             }
           }
         }

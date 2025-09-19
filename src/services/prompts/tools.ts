@@ -44,7 +44,7 @@ export const tools = [
   {
     name: "pretty-write",
     description:
-      "Write or overwrite a file. Use only when line-replace isn't suitable. Prefer minimal edits and use '// ... keep existing code' for unchanged large sections.",
+      "Write or overwrite a file with complete content. NEVER use placeholder comments like '// ... keep existing code'. Always write complete, real content. Only use when creating new files or completely rewriting existing ones.",
     input_schema: {
       type: "object",
       properties: {
@@ -63,7 +63,7 @@ export const tools = [
   {
     name: "pretty-line-replace",
     description:
-      "Replace content in a file. Can use text search or line numbers. Use this to edit existing code (preferred over full overwrite).",
+      "Replace content in a file using EXACT literal string matching. The 'search' parameter must match the existing code EXACTLY - same whitespace, indentation, quotes, comments. NO regex patterns allowed. Use pretty-view first to see exact file content, then copy the exact text you want to replace.",
     input_schema: {
       type: "object",
       properties: {
@@ -74,7 +74,7 @@ export const tools = [
         search: {
           type: "string",
           description:
-            "Existing code text to match before replacement (use this for text-based replacement)",
+            "EXACT literal text to find and replace. Must match character-for-character including spaces, tabs, newlines, quotes, comments. NO regex patterns. Copy directly from pretty-view output.",
         },
         replace: {
           type: "string",
