@@ -44,7 +44,7 @@ export const tools = [
   {
     name: "pretty-write",
     description:
-      "Write or overwrite a file with complete content. NEVER use placeholder comments like '// ... keep existing code'. Always write complete, real content. Only use when creating new files or completely rewriting existing ones.",
+      "Write or overwrite a file with complete content. NEVER use placeholder comments like '// ... keep existing code'. Always write complete, real content. Only use when creating new files or completely rewriting existing ones. IMPORTANT: If writing multiple files, make SEPARATE tool calls - one per file. DO NOT concatenate multiple calls.",
     input_schema: {
       type: "object",
       properties: {
@@ -63,7 +63,7 @@ export const tools = [
   {
     name: "pretty-line-replace",
     description:
-      "Replace content in a file using EXACT literal string matching. The 'search' parameter must match the existing code EXACTLY - same whitespace, indentation, quotes, comments. NO regex patterns allowed. Use pretty-view first to see exact file content, then copy the exact text you want to replace.",
+      "Replace content in a file using EXACT literal string matching. The 'search' parameter must match the existing code EXACTLY - same whitespace, indentation, quotes, comments. NO regex patterns allowed. Use pretty-view first to see exact file content, then copy the exact text you want to replace. CRITICAL: If you need to update multiple files, make SEPARATE tool calls - one call per file. DO NOT concatenate multiple calls together.",
     input_schema: {
       type: "object",
       properties: {
@@ -96,7 +96,7 @@ export const tools = [
   {
     name: "pretty-view",
     description:
-      "Read a file's content. Defaults to first 500 lines. Use 'lines' for large files or specific ranges.",
+      "Read a file's content. Defaults to first 500 lines. Use 'lines' for large files or specific ranges. IMPORTANT: If reading multiple files, make SEPARATE tool calls - one per file. DO NOT concatenate multiple calls.",
     input_schema: {
       type: "object",
       properties: {
@@ -129,7 +129,7 @@ export const tools = [
   {
     name: "pretty-rename",
     description:
-      "Rename a file. Use instead of creating a new one and deleting the old.",
+      "Rename a file. Use instead of creating a new one and deleting the old. IMPORTANT: If renaming multiple files, make SEPARATE tool calls - one per file. DO NOT concatenate multiple calls.",
     input_schema: {
       type: "object",
       properties: {
@@ -147,7 +147,7 @@ export const tools = [
   },
   {
     name: "pretty-delete",
-    description: "Delete a file by relative path.",
+    description: "Delete a file by relative path. IMPORTANT: If deleting multiple files, make SEPARATE tool calls - one per file. DO NOT concatenate multiple calls.",
     input_schema: {
       type: "object",
       properties: {
@@ -161,7 +161,7 @@ export const tools = [
   },
   {
     name: "pretty-delete-directory",
-    description: "Delete a directory and all its contents. Use with caution - this operation cannot be undone.",
+    description: "Delete a directory and all its contents. Use with caution - this operation cannot be undone. IMPORTANT: If deleting multiple directories, make SEPARATE tool calls - one per directory. DO NOT concatenate multiple calls.",
     input_schema: {
       type: "object",
       properties: {
@@ -199,7 +199,7 @@ export const tools = [
   {
     name: "pretty-check-file",
     description:
-      "Check if a file exists and return its content. Use this before writing files to avoid overwriting existing content.",
+      "Check if a file exists and return its content. Use this before writing files to avoid overwriting existing content. IMPORTANT: If checking multiple files, make SEPARATE tool calls - one per file. DO NOT concatenate multiple calls.",
     input_schema: {
       type: "object",
       properties: {
