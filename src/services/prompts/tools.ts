@@ -16,7 +16,7 @@ export const tools = [
   {
     name: "pretty-search-files",
     description:
-      "Search files using text or regex patterns. Supports regex patterns like 'Footer|footer' for OR matching, '^import' for line start, etc. Use case_sensitive=false for case-insensitive matching.",
+      "Search files with intelligent pattern matching. Supports text patterns, regex patterns, path filtering, and glob patterns. Use include_pattern='src' to search only src directory, exclude_pattern='node_modules' to skip node_modules. Smart pattern detection handles both simple paths (like 'src') and complex globs (like '**/*.tsx') automatically.",
     input_schema: {
       type: "object",
       properties: {
@@ -26,11 +26,11 @@ export const tools = [
         },
         include_pattern: {
           type: "string",
-          description: "Glob pattern for files to include (e.g., '*.tsx', '*.ts', '*.js'). Uses glob patterns, not regex.",
+          description: "Pattern for files to include. Supports: 1) Path patterns: 'src' (files in src directory), 2) Glob patterns: '*.tsx' (TypeScript files), 'src/**/*.js' (JS files in src and subdirs). Examples: 'src', '*.ts', 'components/**/*.tsx'",
         },
         exclude_pattern: {
           type: "string",
-          description: "Glob pattern for files to exclude (e.g., '*.test.ts', 'node_modules/*'). Uses glob patterns, not regex.",
+          description: "Pattern for files to exclude. Supports: 1) Path patterns: 'node_modules' (exclude node_modules dir), 'dist' (exclude dist dir), 2) Glob patterns: '*.test.ts' (exclude test files), '**/*.d.ts' (exclude declaration files). Examples: 'node_modules', '*.test.*', 'dist'",
         },
         case_sensitive: {
           type: "boolean",
@@ -74,7 +74,7 @@ export const tools = [
         search: {
           type: "string",
           description:
-            "EXACT literal text to find and replace. Must match character-for-character including spaces, tabs, newlines, quotes, comments. NO regex patterns. Copy directly from pretty-view output.",
+            "EXACT literal text to find and replace. Must match character-for-character including spaces, tabs, newlines, quotes, comments. NO regex patterns. Copy directly from pretty-view output. CRITICAL: Do NOT include JSON string quotes - only the actual text content. Example: search for 'Hello world' NOT '\"Hello world\"'",
         },
         replace: {
           type: "string",

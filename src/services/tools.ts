@@ -27,6 +27,188 @@ export class ToolsService {
     this.workingDir = workingDir;
   }
 
+  /**
+   * 🚀 EFFICIENT SEARCH TEXT NORMALIZATION
+   * One-pass normalization with dynamic pattern matching
+   */
+  private normalizeSearchText(searchText: string, fileContent: string): { 
+    normalizedSearch: string; 
+    exactMatch: boolean;
+  } {
+    // Quick exact match first
+    if (fileContent.includes(searchText)) {
+      return { normalizedSearch: searchText, exactMatch: true };
+    }
+
+    // 🎯 SINGLE-PASS NORMALIZATION - Apply all transformations at once
+    const normalized = searchText
+      // Remove wrapping quotes (JSON contamination)
+      .replace(/^["'](.*)["']$/g, '$1')
+      
+      // Fix over-escaped characters (handles all escape levels dynamically)
+      .replace(/\\{2,}(['"])/g, '$1')  // \\\\' -> ', \\\\" -> "
+      
+      // Normalize all quote types to standard
+      .replace(/[""''`]/g, (match) => {
+        return ['"', '"'].includes(match) ? '"' : "'";
+      })
+      
+      // HTML entities to characters
+      .replace(/&(quot|#39|apos|amp|lt|gt);/g, (match, entity) => {
+        const entities: Record<string, string> = {
+          'quot': '"', '#39': "'", 'apos': "'", 
+          'amp': '&', 'lt': '<', 'gt': '>'
+        };
+        return entities[entity] || match;
+      })
+      
+      // Code escapes to actual characters  
+      .replace(/\\([ntr])/g, (match, char) => {
+        return char === 'n' ? '\n' : char === 't' ? '\t' : '\r';
+      })
+      
+      // Normalize whitespace
+      .replace(/\s+/g, ' ').trim()
+      
+      // Unicode normalization
+      .normalize('NFC');
+
+    // Try normalized version
+    if (fileContent.includes(normalized)) {
+      return { normalizedSearch: normalized, exactMatch: true };
+    }
+
+    // 🎯 SMART FUZZY MATCHING - Find similar text efficiently
+    const bestMatch = this.findBestMatch(normalized, fileContent);
+    return bestMatch 
+      ? { normalizedSearch: bestMatch, exactMatch: true }
+      : { normalizedSearch: normalized, exactMatch: false };
+  }
+
+  /**
+   * 🎯 EFFICIENT FUZZY MATCHING 
+   * Uses substring matching and word overlap instead of expensive Levenshtein
+   */
+  private findBestMatch(searchText: string, fileContent: string): string | null {
+    const searchWords = searchText.toLowerCase().split(/\s+/).filter(w => w.length > 2);
+    if (searchWords.length === 0) return null;
+
+    let bestMatch: string | null = null;
+    let bestScore = 0;
+    
+    // Split into lines and check each for word overlap
+    const lines = fileContent.split('\n');
+    
+    for (const line of lines) {
+      const trimmedLine = line.trim();
+      if (trimmedLine.length < searchText.length * 0.5) continue; // Skip very short lines
+      
+      const lineWords = trimmedLine.toLowerCase().split(/\s+/);
+      
+      // Calculate word overlap score (much faster than Levenshtein)
+      let matchedWords = 0;
+      for (const word of searchWords) {
+        if (lineWords.some(lineWord => lineWord.includes(word) || word.includes(lineWord))) {
+          matchedWords++;
+        }
+      }
+      
+      const score = matchedWords / searchWords.length;
+      
+      // Also boost score for character similarity (simple approach)
+      const charSimilarity = this.fastSimilarity(searchText.toLowerCase(), trimmedLine.toLowerCase());
+      const finalScore = (score * 0.7) + (charSimilarity * 0.3);
+      
+      if (finalScore > bestScore && finalScore > 0.6) { // 60% threshold
+        bestMatch = trimmedLine;
+        bestScore = finalScore;
+      }
+    }
+    
+    return bestMatch;
+  }
+
+  /**
+   * ⚡ FAST SIMILARITY CHECK
+   * Much faster than Levenshtein - uses longest common substring ratio
+   */
+  private fastSimilarity(str1: string, str2: string): number {
+    if (str1 === str2) return 1;
+    if (str1.length === 0 || str2.length === 0) return 0;
+    
+    // Find longest common substring length
+    let maxLength = 0;
+    for (let i = 0; i < str1.length; i++) {
+      for (let j = 0; j < str2.length; j++) {
+        let length = 0;
+        while (
+          i + length < str1.length && 
+          j + length < str2.length && 
+          str1[i + length] === str2[j + length]
+        ) {
+          length++;
+        }
+        maxLength = Math.max(maxLength, length);
+      }
+    }
+    
+    return (maxLength * 2) / (str1.length + str2.length);
+  }
+
+  /**
+   * 🎯 INTELLIGENT PATTERN MATCHING
+   * Handles path patterns, glob patterns, and regex patterns intelligently
+   */
+  private matchesPattern(filePath: string, pattern: string, isInclude: boolean): boolean {
+    // Normalize the pattern and file path
+    const normalizedPattern = pattern.replace(/^\/+|\/+$/g, ''); // Remove leading/trailing slashes
+    const normalizedPath = filePath.replace(/\\/g, '/'); // Normalize backslashes to forward slashes
+    
+    // 🎯 PATH PATTERN DETECTION - Simple directory/file matching
+    if (!pattern.includes('*') && !pattern.includes('?') && !pattern.includes('[')) {
+      // Simple path pattern like "src" or "node_modules"
+      if (isInclude) {
+        // Include: file should be IN this directory
+        return normalizedPath.includes(normalizedPattern) || 
+               normalizedPath.startsWith(normalizedPattern + '/') ||
+               normalizedPattern === '' || // Empty pattern includes all
+               normalizedPath === normalizedPattern;
+      } else {
+        // Exclude: file should NOT be in this directory  
+        return normalizedPath.includes(normalizedPattern) ||
+               normalizedPath.startsWith(normalizedPattern + '/');
+      }
+    }
+    
+    // 🎯 GLOB PATTERN CONVERSION - Convert to regex intelligently
+    const globToRegex = (glob: string): RegExp => {
+      let regexPattern = glob
+        .replace(/\./g, '\\.')     // Escape literal dots
+        .replace(/\*\*/g, '§§§')   // Temporarily replace ** with placeholder
+        .replace(/\*/g, '[^/]*')   // * matches anything except path separators
+        .replace(/§§§/g, '.*')     // ** matches anything including path separators
+        .replace(/\?/g, '[^/]')    // ? matches single character except path separator
+        .replace(/\//g, '[/\\\\]'); // Handle both forward and back slashes
+      
+      // Don't anchor to end unless pattern explicitly ends with $
+      if (!glob.endsWith('$')) {
+        // For include patterns, allow matching anywhere in the path
+        // For exclude patterns, also allow matching anywhere
+        regexPattern = '.*' + regexPattern;
+      }
+      
+      return new RegExp(regexPattern, 'i'); // Case insensitive
+    };
+    
+    try {
+      const regex = globToRegex(normalizedPattern);
+      return regex.test(normalizedPath);
+    } catch {
+      // Fallback to simple substring matching if regex fails
+      return normalizedPath.includes(normalizedPattern);
+    }
+  }
+
   // Security utility: Get safe resolved path within working directory
   private getSafePath(filePath: string): string | null {
     // Handle absolute paths by stripping leading slash
@@ -382,32 +564,15 @@ export class ToolsService {
                 // Check include/exclude patterns
                 const relativePath = path.relative(this.workingDir, fullPath);
                 
-                // Apply include pattern if specified (convert glob to regex)
+                // 🎯 SMART PATTERN MATCHING - Handle both glob and path patterns
                 if (params.include_pattern) {
-                  const globToRegex = (glob: string) => {
-                    return glob
-                      .replace(/\./g, '\\.')  // Escape dots
-                      .replace(/\*/g, '.*')   // Convert * to .*
-                      .replace(/\?/g, '.')    // Convert ? to .
-                      + '$';                  // Anchor to end
-                  };
-                  const includeRegex = new RegExp(globToRegex(params.include_pattern));
-                  if (!relativePath.match(includeRegex)) {
+                  if (!this.matchesPattern(relativePath, params.include_pattern, true)) {
                     continue;
                   }
                 }
                 
-                // Apply exclude pattern if specified (convert glob to regex)
                 if (params.exclude_pattern) {
-                  const globToRegex = (glob: string) => {
-                    return glob
-                      .replace(/\./g, '\\.')  // Escape dots
-                      .replace(/\*/g, '.*')   // Convert * to .*
-                      .replace(/\?/g, '.')    // Convert ? to .
-                      + '$';                  // Anchor to end
-                  };
-                  const excludeRegex = new RegExp(globToRegex(params.exclude_pattern));
-                  if (relativePath.match(excludeRegex)) {
+                  if (this.matchesPattern(relativePath, params.exclude_pattern, false)) {
                     continue;
                   }
                 }
@@ -1090,15 +1255,16 @@ export class ToolsService {
 
       // If search text is provided, use text-based replacement
       if (params.search && params.search.trim()) {
-        // Check if the search text exists in the file
-        if (!content.includes(params.search)) {
+        const { normalizedSearch, exactMatch } = this.normalizeSearchText(params.search, content);
+        
+        if (!exactMatch) {
           return {
-            content: `Search text not found in file: "${params.search}". File content:\n\n${content}`,
+            content: `Search text not found in file: "${params.search}". ${normalizedSearch !== params.search ? `Tried normalized: "${normalizedSearch}". ` : ''}File content:\n\n${content}`,
           };
         }
 
-        // Replace the search text with the new content
-        newContent = content.replace(params.search, params.replace);
+        // Replace using the normalized search text
+        newContent = content.replace(normalizedSearch, params.replace);
       } 
       // If line numbers are provided, use line-based replacement
       else if (params.first_replaced_line && params.last_replaced_line) {
