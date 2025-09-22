@@ -24,6 +24,7 @@ export class AIService {
   private provider: ReturnType<typeof createChatModel>;
   private agentPrompt: string | null = null;
   private toolsConfig: any[] | null = null;
+  private sessionEvents: any[] = []; // Store events for current session
 
   constructor(
     apiKey: string,
@@ -191,44 +192,15 @@ export class AIService {
     }
   }
 
-  private getMaxTokensForModel(): number {
-    const modelLimits: { [key: string]: number } = {
-      "claude-3-haiku-20240307": 4096,
-      "claude-3-sonnet-20240229": 4096,
-      "claude-3-opus-20240229": 4096,
-      "claude-3-5-sonnet-20241022": 8192,
-      "claude-3-5-haiku-20241022": 8192,
-      "claude-3-5-opus-20241022": 8192,
-      "claude-sonnet-4-20250514": 20000,
-      "qwen2.5-coder:14b": 32768,
-      "qwen3-coder:30b": 65536,
-      "myaniu/qwen2.5-1m:14b": 131072,
-      "claude-2.1": 4096,
-      "claude-2.0": 4096,
-      "claude-instant-1.2": 4096,
-      "claude-instant-1.1": 4096,
-    };
-    return modelLimits[this.provider['model']] || 4096;
-  }
-
-  private async optimizeForSingleResponse(state: any, systemPrompt: string, toolsService: ToolsService): Promise<{ content: string }> {
-    return await this.runAgent(state.messages[state.messages.length - 1].content, systemPrompt, toolsService);
-  }
-
-  private async handleConversationLoop(
-    state: { messages: any[]; totalInputTokens: number; totalOutputTokens: number; toolCallCount: number; startTime: number; retryCount: number; isInitialCall: boolean; },
-    systemPrompt: string,
-    toolsService: ToolsService
-  ): Promise<{ content: string }> {
-    return await this.runAgent(state.messages[state.messages.length - 1].content, systemPrompt, toolsService);
-  }
-
   private async runAgent(
     userMessage: string,
     systemPrompt: string,
     toolsService: ToolsService,
     onToken?: (token: string) => void
   ): Promise<{ content: string }> {
+    // Clear previous session events
+    this.sessionEvents = [];
+    
     const langchainTools = buildLangChainTools(toolsService);
     const prompt = ChatPromptTemplate.fromMessages([
       ["system", "{system_prompt}"],
@@ -257,15 +229,52 @@ export class AIService {
         for await (const event of stream) {
           const name = event.event || '';
           
-          // DEBUG: Log all events to understand execution flow
-          if (name && !['on_llm_stream', 'on_chat_model_stream'].includes(name)) {
-            onToken(`\n🔍 DEBUG: Event '${name}' | Tools so far: ${toolCallCount}\n`);
-          }
+          // Capture ALL events for langchain-events.json debugging
+          this.sessionEvents.push({
+            timestamp: new Date().toISOString(),
+            event: name,
+            data: event.data,
+            name: event.name
+          });
           
-          // Track LLM streaming output
+           // DEBUG: Only log meaningful events (not internal chain noise)
+           const meaningfulEvents = [
+             'on_llm_start', 'on_llm_end',
+             'on_tool_start', 'on_tool_end', 
+             'on_agent_finish', 'on_agent_action'
+           ];
+           
+           if (meaningfulEvents.includes(name)) {
+             onToken(`\n🔍 DEBUG: Event '${name}' | Tools so far: ${toolCallCount}\n`);
+           }
+          
+          // Track LLM streaming output - handle multiple provider formats
           if (name === 'on_llm_stream' || name === 'on_chat_model_stream') {
-            const t = (event.data?.chunk?.content?.[0]?.text) || event.data?.chunk?.text || '';
-            if (t) { finalText += t; onToken(t); }
+            let t = '';
+            
+            // Handle Anthropic Claude format
+            if (event.data?.chunk?.content?.[0]?.text) {
+              t = event.data.chunk.content[0].text;
+            }
+            // Handle Ollama format
+            else if (event.data?.chunk?.text) {
+              t = event.data.chunk.text;
+            }
+            // Handle direct content format
+            else if (event.data?.chunk?.content) {
+              t = typeof event.data.chunk.content === 'string' 
+                ? event.data.chunk.content 
+                : event.data.chunk.content.toString();
+            }
+            // Handle any other text fields
+            else if (typeof event.data?.chunk === 'string') {
+              t = event.data.chunk;
+            }
+            
+            if (t) { 
+              finalText += t; 
+              onToken(t); 
+            }
           }
           
           // Track tool calls
@@ -363,19 +372,77 @@ export class AIService {
           throw new Error('Empty streaming result - falling back');
         }
         
+        // Save events to langchain-events.json for debugging
+        const sessionId = `session_${Date.now()}`;
+        await this.saveLangchainEvents(sessionId, onToken);
+        
         return { content: result };
         
-      } catch {
-        // Fallback to regular execution if streaming fails
-        onToken('\n🔄 Falling back to regular execution...\n');
-        const result: any = await executor.invoke({ input: userMessage, system_prompt: systemPrompt, chat_history: [] });
-        const content = typeof result?.output === 'string' ? result.output : String(result?.output ?? '');
-        return { content };
+      } catch (error) {
+        // Save any captured events from failed streaming attempt
+        if (this.sessionEvents.length > 0) {
+          const sessionId = `session_${Date.now()}`;
+          await this.saveLangchainEvents(sessionId, onToken);
+        }
+        
+        onToken(`\n⚠️ Streaming failed: ${error}\n`);
+        throw error;
       }
     }
 
+    // Non-streaming fallback execution
     const result: any = await executor.invoke({ input: userMessage, system_prompt: systemPrompt, chat_history: [] });
-    const content = typeof result?.output === 'string' ? result.output : String(result?.output ?? '');
+    
+    // Extract content properly from different provider response formats
+    let content = '';
+    
+    if (typeof result?.output === 'string') {
+      content = result.output;
+    } else if (result?.output?.content) {
+      // Handle Anthropic Claude response format
+      if (Array.isArray(result.output.content) && result.output.content[0]?.text) {
+        content = result.output.content[0].text;
+      } else if (typeof result.output.content === 'string') {
+        content = result.output.content;
+      }
+    } else if (result?.content) {
+      // Handle direct content field
+      if (Array.isArray(result.content) && result.content[0]?.text) {
+        content = result.content[0].text;
+      } else if (typeof result.content === 'string') {
+        content = result.content;
+      }
+    } else if (result?.text) {
+      // Handle direct text field
+      content = result.text;
+    } else if (result?.output) {
+      // Last resort - try to extract any text from the output object
+      const outputStr = JSON.stringify(result.output);
+      const textMatch = outputStr.match(/"text":"([^"]+)"/);
+      if (textMatch) {
+        content = textMatch[1];
+      } else {
+        content = String(result.output);
+      }
+    } else {
+      content = String(result ?? 'No response received');
+    }
+    
+    if (onToken) {
+      onToken(`📁 Fallback execution completed. Content length: ${content.length}\n`);
+    }
+    
+    // For non-streaming execution, at least save a basic event record
+    this.sessionEvents.push({
+      timestamp: new Date().toISOString(),
+      event: 'non_streaming_execution',
+      data: { input: userMessage, output: content },
+      name: 'fallback_execution'
+    });
+    
+    const sessionId = `session_${Date.now()}`;
+    await this.saveLangchainEvents(sessionId, onToken);
+    
     return { content };
   }
 
@@ -383,6 +450,29 @@ export class AIService {
     if (this.agentPrompt && this.toolsConfig) return;
     this.agentPrompt = SystemPrompt;
     this.toolsConfig = tools;
+  }
+
+  // Save LangChain events to file for debugging
+  private async saveLangchainEvents(sessionId: string, onToken?: (token: string) => void): Promise<void> {
+    try {
+      const eventsFile = path.join(process.cwd(), 'langchain-events.json');
+      const eventData = {
+        sessionId,
+        timestamp: new Date().toISOString(),
+        totalEvents: this.sessionEvents.length,
+        events: this.sessionEvents
+      };
+      
+      await writeFile(eventsFile, JSON.stringify(eventData, null, 2));
+      
+      if (onToken) {
+        onToken(`📁 Complete LangChain event log saved to langchain-events.json (${this.sessionEvents.length} events)\n`);
+      }
+    } catch (error) {
+      if (onToken) {
+        onToken(`⚠️ Failed to save langchain events: ${error}\n`);
+      }
+    }
   }
 
   private buildSystemPrompt(contextFiles: ContextFile[]): string {
