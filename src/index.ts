@@ -3,9 +3,8 @@
 import { Command } from "commander";
 import chalk from "chalk";
 import prompts from "prompts";
-import { AIService } from "./services/ai-new.js";
+import { AIService } from "./services/ai.js";
 import { ToolsService } from "./services/tools.js";
-import { ResponseParser } from "./services/response-parser.js";
 import { ConfigService } from "./config/index.js";
 import { ProgressUtils } from "./utils/progress.js";
 import { logger } from "./utils/logger.js";
@@ -16,14 +15,13 @@ class PrettyCLI {
   private config: ConfigService;
   private ai: AIService | null = null;
   private tools: ToolsService;
-  private responseParser: ResponseParser;
   private currentSessionId: string | null = null;
 
   constructor() {
     const dataDirectory = path.join(process.cwd(), ".pretty-cli");
     this.config = new ConfigService(dataDirectory);
     this.tools = new ToolsService(process.cwd());
-    this.responseParser = new ResponseParser(this.tools);
+    // response parser removed
 
     // Set up logging
     if (this.config.isDebug()) {
@@ -81,13 +79,7 @@ class PrettyCLI {
         await this.configure();
       });
 
-    program
-      .command("execute")
-      .description("Execute LLM response and perform file operations")
-      .argument("<response>", "LLM response with file operations")
-      .action(async (response) => {
-        await this.executeLLMResponse(response);
-      });
+    // legacy execute command removed
 
     await program.parseAsync();
   }
@@ -200,27 +192,37 @@ class PrettyCLI {
 
       logger.info(`Loaded ${contextFiles.length} context files`);
 
-      // Generate AI response with progress
-      const { content, usage } = await ProgressUtils.withAIProgress(
-        async (updateProgress) => {
-          updateProgress(25, "Analyzing request...");
-          updateProgress(50, "Processing request...");
+      // Stream AI response in real time (fallback to non-stream if needed)
+      // streamed output is written directly to stdout
+      const isLocal = this.config.getModelProvider() === 'local';
+      const useStreaming = isLocal;
 
-          // Generate response
-          const result = await this.ai!.generateResponse(message, contextFiles);
+      let content: string;
+      let usage: TokenUsage;
 
-          updateProgress(100, "Response generated");
-          return result;
-        },
-        "AI processing"
-      );
+      if (useStreaming) {
+        process.stdout.write("\n");
+        process.stdout.write(chalk.green("🤖 Assistant (streaming):\n"));
+        const result = await this.ai!.streamResponse(
+          message,
+          contextFiles,
+          (token) => { process.stdout.write(token); }
+        );
+        content = result.content;
+        usage = result.usage;
+        process.stdout.write("\n");
+      } else {
+        const result = await this.ai!.generateResponse(message, contextFiles);
+        content = result.content;
+        usage = result.usage;
+        console.log(chalk.green("\n🤖 Assistant:"));
+        console.log(content);
+      }
 
       logger.info(
         `Token usage: ${usage.inputTokens} input, ${usage.outputTokens} output`
       );
 
-      console.log(chalk.green("\n🤖 Assistant:"));
-      console.log(content);
       console.log(
         chalk.gray(
           `\n📊 Tokens: ${usage.inputTokens} input, ${usage.outputTokens} output`
@@ -421,35 +423,7 @@ class PrettyCLI {
     console.log();
   }
 
-  private async executeLLMResponse(response: string): Promise<void> {
-    console.log(chalk.blue("🔧 Executing LLM response..."));
-
-    try {
-      const result = await this.responseParser.parseAndExecute(response);
-
-      if (result.success.length > 0) {
-        console.log(
-          chalk.green(
-            `✅ Successfully executed ${result.success.length} operations:`
-          )
-        );
-        result.success.forEach((op) => {
-          console.log(`  - ${op.type}: ${op.filePath || op.package}`);
-        });
-      }
-
-      if (result.failed.length > 0) {
-        console.log(
-          chalk.red(`❌ Failed to execute ${result.failed.length} operations:`)
-        );
-        result.failed.forEach((failure) => {
-          console.log(`  - ${failure.operation.type}: ${failure.error}`);
-        });
-      }
-    } catch (error) {
-      console.error(chalk.red("❌ Error executing LLM response:"), error);
-    }
-  }
+  // legacy execute handler removed
 
   private calculateCost(usage: TokenUsage): number {
     // Rough cost estimation for Claude 3.5 Sonnet

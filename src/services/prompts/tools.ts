@@ -16,21 +16,21 @@ export const tools = [
   {
     name: "pretty-search-files",
     description:
-      "Search files using regex with optional include/exclude patterns and case sensitivity.",
+      "Search files with intelligent pattern matching. Supports text patterns, regex patterns, path filtering, and glob patterns. Use include_pattern='src' to search only src directory, exclude_pattern='node_modules' to skip node_modules. Smart pattern detection handles both simple paths (like 'src') and complex globs (like '**/*.tsx') automatically.",
     input_schema: {
       type: "object",
       properties: {
         query: {
           type: "string",
-          description: "Search query pattern",
+          description: "Search query pattern. Can be plain text (e.g., 'Footer', 'import React') or regex (e.g., 'Footer|footer', '^import', 'component.*tsx$'). For simple searches, use plain text first.",
         },
         include_pattern: {
           type: "string",
-          description: "File pattern to include (optional)",
+          description: "Pattern for files to include. Supports: 1) Path patterns: 'src' (files in src directory), 2) Glob patterns: '*.tsx' (TypeScript files), 'src/**/*.js' (JS files in src and subdirs). Examples: 'src', '*.ts', 'components/**/*.tsx'",
         },
         exclude_pattern: {
           type: "string",
-          description: "File pattern to exclude (optional)",
+          description: "Pattern for files to exclude. Supports: 1) Path patterns: 'node_modules' (exclude node_modules dir), 'dist' (exclude dist dir), 2) Glob patterns: '*.test.ts' (exclude test files), '**/*.d.ts' (exclude declaration files). Examples: 'node_modules', '*.test.*', 'dist'",
         },
         case_sensitive: {
           type: "boolean",
@@ -44,7 +44,7 @@ export const tools = [
   {
     name: "pretty-write",
     description:
-      "Write or overwrite a file. Use only when line-replace isn't suitable. Prefer minimal edits and use '// ... keep existing code' for unchanged large sections.",
+      "Write or overwrite a file with complete content. NEVER use placeholder comments like '// ... keep existing code'. Always write complete, real content. Only use when creating new files or completely rewriting existing ones. IMPORTANT: If writing multiple files, make SEPARATE tool calls - one per file. DO NOT concatenate multiple calls.",
     input_schema: {
       type: "object",
       properties: {
@@ -63,7 +63,7 @@ export const tools = [
   {
     name: "pretty-line-replace",
     description:
-      "Replace content in a file. Can use text search or line numbers. Use this to edit existing code (preferred over full overwrite).",
+      "Replace content in a file using EXACT literal string matching. The 'search' parameter must match the existing code EXACTLY - same whitespace, indentation, quotes, comments. NO regex patterns allowed. Use pretty-view first to see exact file content, then copy the exact text you want to replace. CRITICAL: If you need to update multiple files, make SEPARATE tool calls - one call per file. DO NOT concatenate multiple calls together.",
     input_schema: {
       type: "object",
       properties: {
@@ -74,7 +74,7 @@ export const tools = [
         search: {
           type: "string",
           description:
-            "Existing code text to match before replacement (use this for text-based replacement)",
+            "EXACT literal text to find and replace. Must match character-for-character including spaces, tabs, newlines, quotes, comments. NO regex patterns. Copy directly from pretty-view output. CRITICAL: Do NOT include JSON string quotes - only the actual text content. Example: search for 'Hello world' NOT '\"Hello world\"'",
         },
         replace: {
           type: "string",
@@ -96,7 +96,7 @@ export const tools = [
   {
     name: "pretty-view",
     description:
-      "Read a file's content. Defaults to first 500 lines. Use 'lines' for large files or specific ranges.",
+      "Read a file's content. Defaults to first 500 lines. Use 'lines' for large files or specific ranges. IMPORTANT: If reading multiple files, make SEPARATE tool calls - one per file. DO NOT concatenate multiple calls.",
     input_schema: {
       type: "object",
       properties: {
@@ -129,7 +129,7 @@ export const tools = [
   {
     name: "pretty-rename",
     description:
-      "Rename a file. Use instead of creating a new one and deleting the old.",
+      "Rename a file. Use instead of creating a new one and deleting the old. IMPORTANT: If renaming multiple files, make SEPARATE tool calls - one per file. DO NOT concatenate multiple calls.",
     input_schema: {
       type: "object",
       properties: {
@@ -147,7 +147,7 @@ export const tools = [
   },
   {
     name: "pretty-delete",
-    description: "Delete a file by relative path.",
+    description: "Delete a file by relative path. IMPORTANT: If deleting multiple files, make SEPARATE tool calls - one per file. DO NOT concatenate multiple calls.",
     input_schema: {
       type: "object",
       properties: {
@@ -157,6 +157,24 @@ export const tools = [
         },
       },
       required: ["file_path"],
+    },
+  },
+  {
+    name: "pretty-delete-directory",
+    description: "Delete a directory and all its contents. Use with caution - this operation cannot be undone. IMPORTANT: If deleting multiple directories, make SEPARATE tool calls - one per directory. DO NOT concatenate multiple calls.",
+    input_schema: {
+      type: "object",
+      properties: {
+        directory_path: {
+          type: "string",
+          description: "Path to the directory to delete",
+        },
+        force: {
+          type: "boolean",
+          description: "Force deletion even if directory is not empty (optional, default: true)",
+        },
+      },
+      required: ["directory_path"],
     },
   },
   {
@@ -181,7 +199,7 @@ export const tools = [
   {
     name: "pretty-check-file",
     description:
-      "Check if a file exists and return its content. Use this before writing files to avoid overwriting existing content.",
+      "Check if a file exists and return its content. Use this before writing files to avoid overwriting existing content. IMPORTANT: If checking multiple files, make SEPARATE tool calls - one per file. DO NOT concatenate multiple calls.",
     input_schema: {
       type: "object",
       properties: {

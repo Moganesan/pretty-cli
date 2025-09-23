@@ -6,6 +6,7 @@ import {
   mkdir,
   rename,
   unlink,
+  rm,
 } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { glob } from "glob";
@@ -26,15 +27,193 @@ export class ToolsService {
     this.workingDir = workingDir;
   }
 
-  // Security utility: Validate that a path is within the working directory
-  private validatePath(filePath: string): boolean {
-    const resolvedPath = path.resolve(this.workingDir, filePath);
-    return resolvedPath.startsWith(this.workingDir);
+  /**
+   * 🚀 EFFICIENT SEARCH TEXT NORMALIZATION
+   * One-pass normalization with dynamic pattern matching
+   */
+  private normalizeSearchText(searchText: string, fileContent: string): { 
+    normalizedSearch: string; 
+    exactMatch: boolean;
+  } {
+    // Quick exact match first
+    if (fileContent.includes(searchText)) {
+      return { normalizedSearch: searchText, exactMatch: true };
+    }
+
+    // 🎯 SINGLE-PASS NORMALIZATION - Apply all transformations at once
+    const normalized = searchText
+      // Remove wrapping quotes (JSON contamination)
+      .replace(/^["'](.*)["']$/g, '$1')
+      
+      // Fix over-escaped characters (handles all escape levels dynamically)
+      .replace(/\\{2,}(['"])/g, '$1')  // \\\\' -> ', \\\\" -> "
+      
+      // Normalize all quote types to standard
+      .replace(/[""''`]/g, (match) => {
+        return ['"', '"'].includes(match) ? '"' : "'";
+      })
+      
+      // HTML entities to characters
+      .replace(/&(quot|#39|apos|amp|lt|gt);/g, (match, entity) => {
+        const entities: Record<string, string> = {
+          'quot': '"', '#39': "'", 'apos': "'", 
+          'amp': '&', 'lt': '<', 'gt': '>'
+        };
+        return entities[entity] || match;
+      })
+      
+      // Code escapes to actual characters  
+      .replace(/\\([ntr])/g, (match, char) => {
+        return char === 'n' ? '\n' : char === 't' ? '\t' : '\r';
+      })
+      
+      // Normalize whitespace
+      .replace(/\s+/g, ' ').trim()
+      
+      // Unicode normalization
+      .normalize('NFC');
+
+    // Try normalized version
+    if (fileContent.includes(normalized)) {
+      return { normalizedSearch: normalized, exactMatch: true };
+    }
+
+    // 🎯 SMART FUZZY MATCHING - Find similar text efficiently
+    const bestMatch = this.findBestMatch(normalized, fileContent);
+    return bestMatch 
+      ? { normalizedSearch: bestMatch, exactMatch: true }
+      : { normalizedSearch: normalized, exactMatch: false };
+  }
+
+  /**
+   * 🎯 EFFICIENT FUZZY MATCHING 
+   * Uses substring matching and word overlap instead of expensive Levenshtein
+   */
+  private findBestMatch(searchText: string, fileContent: string): string | null {
+    const searchWords = searchText.toLowerCase().split(/\s+/).filter(w => w.length > 2);
+    if (searchWords.length === 0) return null;
+
+    let bestMatch: string | null = null;
+    let bestScore = 0;
+    
+    // Split into lines and check each for word overlap
+    const lines = fileContent.split('\n');
+    
+    for (const line of lines) {
+      const trimmedLine = line.trim();
+      if (trimmedLine.length < searchText.length * 0.5) continue; // Skip very short lines
+      
+      const lineWords = trimmedLine.toLowerCase().split(/\s+/);
+      
+      // Calculate word overlap score (much faster than Levenshtein)
+      let matchedWords = 0;
+      for (const word of searchWords) {
+        if (lineWords.some(lineWord => lineWord.includes(word) || word.includes(lineWord))) {
+          matchedWords++;
+        }
+      }
+      
+      const score = matchedWords / searchWords.length;
+      
+      // Also boost score for character similarity (simple approach)
+      const charSimilarity = this.fastSimilarity(searchText.toLowerCase(), trimmedLine.toLowerCase());
+      const finalScore = (score * 0.7) + (charSimilarity * 0.3);
+      
+      if (finalScore > bestScore && finalScore > 0.6) { // 60% threshold
+        bestMatch = trimmedLine;
+        bestScore = finalScore;
+      }
+    }
+    
+    return bestMatch;
+  }
+
+  /**
+   * ⚡ FAST SIMILARITY CHECK
+   * Much faster than Levenshtein - uses longest common substring ratio
+   */
+  private fastSimilarity(str1: string, str2: string): number {
+    if (str1 === str2) return 1;
+    if (str1.length === 0 || str2.length === 0) return 0;
+    
+    // Find longest common substring length
+    let maxLength = 0;
+    for (let i = 0; i < str1.length; i++) {
+      for (let j = 0; j < str2.length; j++) {
+        let length = 0;
+        while (
+          i + length < str1.length && 
+          j + length < str2.length && 
+          str1[i + length] === str2[j + length]
+        ) {
+          length++;
+        }
+        maxLength = Math.max(maxLength, length);
+      }
+    }
+    
+    return (maxLength * 2) / (str1.length + str2.length);
+  }
+
+  /**
+   * 🎯 INTELLIGENT PATTERN MATCHING
+   * Handles path patterns, glob patterns, and regex patterns intelligently
+   */
+  private matchesPattern(filePath: string, pattern: string, isInclude: boolean): boolean {
+    // Normalize the pattern and file path
+    const normalizedPattern = pattern.replace(/^\/+|\/+$/g, ''); // Remove leading/trailing slashes
+    const normalizedPath = filePath.replace(/\\/g, '/'); // Normalize backslashes to forward slashes
+    
+    // 🎯 PATH PATTERN DETECTION - Simple directory/file matching
+    if (!pattern.includes('*') && !pattern.includes('?') && !pattern.includes('[')) {
+      // Simple path pattern like "src" or "node_modules"
+      if (isInclude) {
+        // Include: file should be IN this directory
+        return normalizedPath.includes(normalizedPattern) || 
+               normalizedPath.startsWith(normalizedPattern + '/') ||
+               normalizedPattern === '' || // Empty pattern includes all
+               normalizedPath === normalizedPattern;
+      } else {
+        // Exclude: file should NOT be in this directory  
+        return normalizedPath.includes(normalizedPattern) ||
+               normalizedPath.startsWith(normalizedPattern + '/');
+      }
+    }
+    
+    // 🎯 GLOB PATTERN CONVERSION - Convert to regex intelligently
+    const globToRegex = (glob: string): RegExp => {
+      let regexPattern = glob
+        .replace(/\./g, '\\.')     // Escape literal dots
+        .replace(/\*\*/g, '§§§')   // Temporarily replace ** with placeholder
+        .replace(/\*/g, '[^/]*')   // * matches anything except path separators
+        .replace(/§§§/g, '.*')     // ** matches anything including path separators
+        .replace(/\?/g, '[^/]')    // ? matches single character except path separator
+        .replace(/\//g, '[/\\\\]'); // Handle both forward and back slashes
+      
+      // Don't anchor to end unless pattern explicitly ends with $
+      if (!glob.endsWith('$')) {
+        // For include patterns, allow matching anywhere in the path
+        // For exclude patterns, also allow matching anywhere
+        regexPattern = '.*' + regexPattern;
+      }
+      
+      return new RegExp(regexPattern, 'i'); // Case insensitive
+    };
+    
+    try {
+      const regex = globToRegex(normalizedPattern);
+      return regex.test(normalizedPath);
+    } catch {
+      // Fallback to simple substring matching if regex fails
+      return normalizedPath.includes(normalizedPattern);
+    }
   }
 
   // Security utility: Get safe resolved path within working directory
   private getSafePath(filePath: string): string | null {
-    const resolvedPath = path.resolve(this.workingDir, filePath);
+    // Handle absolute paths by stripping leading slash
+    const normalizedPath = filePath.startsWith('/') ? filePath.slice(1) : filePath;
+    const resolvedPath = path.resolve(this.workingDir, normalizedPath);
     if (!resolvedPath.startsWith(this.workingDir)) {
       return null;
     }
@@ -49,6 +228,7 @@ export class ToolsService {
       "pretty-search-files": this.searchFiles.bind(this),
       "pretty-line-replace": this.replaceLines.bind(this),
       "pretty-delete": this.deleteFile.bind(this),
+      "pretty-delete-directory": this.deleteDirectory.bind(this),
       "pretty-check-file": this.checkFileExists.bind(this),
       "pretty-add-dependency": this.addDependency.bind(this),
       "pretty-remove-dependency": this.removeDependency.bind(this),
@@ -128,7 +308,13 @@ export class ToolsService {
     toolCallId?: string;
   }): Promise<ToolResult> {
     try {
-      const filePath = path.resolve(this.workingDir, params.file_path);
+      // Security check: Validate path is within working directory
+      const filePath = this.getSafePath(params.file_path);
+      if (!filePath) {
+        return {
+          content: `Security error: Path outside working directory not allowed`,
+        };
+      }
       
       if (existsSync(filePath)) {
         const stats = await stat(filePath);
@@ -219,15 +405,11 @@ export class ToolsService {
         };
       }
 
-      // Validate paths to prevent path traversal attacks
-      const sourcePath = path.resolve(this.workingDir, source);
-      const destPath = path.resolve(this.workingDir, destination);
-
-      // Security check: Ensure paths are within working directory
-      if (
-        !sourcePath.startsWith(this.workingDir) ||
-        !destPath.startsWith(this.workingDir)
-      ) {
+      // Security check: Validate paths are within working directory
+      const sourcePath = this.getSafePath(source);
+      const destPath = this.getSafePath(destination);
+      
+      if (!sourcePath || !destPath) {
         return {
           content: `Security error: Path outside working directory not allowed`,
         };
@@ -279,7 +461,13 @@ export class ToolsService {
     toolCallId?: string;
   }): Promise<ToolResult> {
     try {
-      const dirPath = path.resolve(this.workingDir, params.path);
+      // Security check: Validate path is within working directory
+      const dirPath = this.getSafePath(params.path);
+      if (!dirPath) {
+        return {
+          content: `Security error: Path outside working directory not allowed`,
+        };
+      }
 
       if (!existsSync(dirPath)) {
         return {
@@ -376,35 +564,90 @@ export class ToolsService {
                 // Check include/exclude patterns
                 const relativePath = path.relative(this.workingDir, fullPath);
                 
-                // Apply include pattern if specified
-                if (params.include_pattern && !relativePath.match(new RegExp(params.include_pattern))) {
-                  continue;
+                // 🎯 SMART PATTERN MATCHING - Handle both glob and path patterns
+                if (params.include_pattern) {
+                  if (!this.matchesPattern(relativePath, params.include_pattern, true)) {
+                    continue;
+                  }
                 }
                 
-                // Apply exclude pattern if specified
-                if (params.exclude_pattern && relativePath.match(new RegExp(params.exclude_pattern))) {
-                  continue;
+                if (params.exclude_pattern) {
+                  if (this.matchesPattern(relativePath, params.exclude_pattern, false)) {
+                    continue;
+                  }
                 }
+
+                // Detect if pattern looks like regex (contains |, ^, $, [], etc.)
+                const isRegexPattern = /[|^$[\]\\(){}*+?]/.test(pattern);
 
                 // Always search content for text patterns (more useful for AI)
                 try {
                   const content = await readFile(fullPath, "utf-8");
-                  const searchPattern = params.case_sensitive ? pattern : pattern.toLowerCase();
-                  const searchContent = params.case_sensitive ? content : content.toLowerCase();
+                  let matchFound = false;
+                  let matchContext = "";
+                  let matchLineNumber = 0;
                   
-                  if (searchContent.includes(searchPattern)) {
-                    shouldInclude = true;
-                    
-                    // Find line number and context
-                    const lines = content.split('\n');
-                    for (let i = 0; i < lines.length; i++) {
-                      const line = params.case_sensitive ? lines[i] : lines[i].toLowerCase();
-                      if (line.includes(searchPattern)) {
-                        matchDetails.line = i + 1;
-                        matchDetails.context = lines[i].trim();
-                        break;
+                  if (isRegexPattern) {
+                    // Use regex matching
+                    try {
+                      const flags = params.case_sensitive ? 'g' : 'gi';
+                      const regex = new RegExp(pattern, flags);
+                      const match = content.match(regex);
+                      
+                      if (match) {
+                        matchFound = true;
+                        
+                        // Find line number and context for first match
+                        const lines = content.split('\n');
+                        for (let i = 0; i < lines.length; i++) {
+                          if (regex.test(lines[i])) {
+                            matchLineNumber = i + 1;
+                            matchContext = lines[i].trim();
+                            break;
+                          }
+                        }
+                      }
+                    } catch {
+                      // If regex is invalid, fall back to string search
+                      const searchPattern = params.case_sensitive ? pattern : pattern.toLowerCase();
+                      const searchContent = params.case_sensitive ? content : content.toLowerCase();
+                      matchFound = searchContent.includes(searchPattern);
+                      
+                      if (matchFound) {
+                        const lines = content.split('\n');
+                        for (let i = 0; i < lines.length; i++) {
+                          const line = params.case_sensitive ? lines[i] : lines[i].toLowerCase();
+                          if (line.includes(searchPattern)) {
+                            matchLineNumber = i + 1;
+                            matchContext = lines[i].trim();
+                            break;
+                          }
+                        }
                       }
                     }
+                  } else {
+                    // Use simple string matching
+                    const searchPattern = params.case_sensitive ? pattern : pattern.toLowerCase();
+                    const searchContent = params.case_sensitive ? content : content.toLowerCase();
+                    matchFound = searchContent.includes(searchPattern);
+                    
+                    if (matchFound) {
+                      const lines = content.split('\n');
+                      for (let i = 0; i < lines.length; i++) {
+                        const line = params.case_sensitive ? lines[i] : lines[i].toLowerCase();
+                        if (line.includes(searchPattern)) {
+                          matchLineNumber = i + 1;
+                          matchContext = lines[i].trim();
+                          break;
+                        }
+                      }
+                    }
+                  }
+                  
+                  if (matchFound) {
+                    shouldInclude = true;
+                    matchDetails.line = matchLineNumber;
+                    matchDetails.context = matchContext;
                   }
                 } catch {
                   // Skip files that can't be read (binary files, etc.)
@@ -413,9 +656,27 @@ export class ToolsService {
 
                 // Also check filename for broader search
                 const fileName = params.case_sensitive ? entry.name : entry.name.toLowerCase();
-                const searchPattern = params.case_sensitive ? pattern : pattern.toLowerCase();
-                if (fileName.includes(searchPattern)) {
-                  shouldInclude = true;
+                
+                // Apply same regex/string logic to filename
+                if (isRegexPattern) {
+                  try {
+                    const flags = params.case_sensitive ? '' : 'i';
+                    const regex = new RegExp(pattern, flags);
+                    if (regex.test(entry.name)) {
+                      shouldInclude = true;
+                    }
+                  } catch {
+                    // Fall back to string search
+                    const searchPattern = params.case_sensitive ? pattern : pattern.toLowerCase();
+                    if (fileName.includes(searchPattern)) {
+                      shouldInclude = true;
+                    }
+                  }
+                } else {
+                  const searchPattern = params.case_sensitive ? pattern : pattern.toLowerCase();
+                  if (fileName.includes(searchPattern)) {
+                    shouldInclude = true;
+                  }
                 }
 
                 if (shouldInclude) {
@@ -806,11 +1067,9 @@ export class ToolsService {
     toolCallId?: string;
   }): Promise<ToolResult> {
     try {
-      // Validate path to prevent path traversal attacks
-      const filePath = path.resolve(this.workingDir, params.file_path);
-
-      // Security check: Ensure path is within working directory
-      if (!filePath.startsWith(this.workingDir)) {
+      // Security check: Validate path is within working directory
+      const filePath = this.getSafePath(params.file_path);
+      if (!filePath) {
         return {
           content: `Security error: Path outside working directory not allowed`,
         };
@@ -851,6 +1110,71 @@ export class ToolsService {
     } catch (error) {
       return {
         content: `Error deleting file: ${error}`,
+      };
+    }
+  }
+
+  async deleteDirectory(params: {
+    directory_path: string;
+    force?: boolean;
+    toolCallId?: string;
+  }): Promise<ToolResult> {
+    try {
+      const force = params.force !== false; // Default to true
+      
+      // Security check: Validate path is within working directory
+      const dirPath = this.getSafePath(params.directory_path);
+      if (!dirPath) {
+        return {
+          content: `Security error: Path outside working directory not allowed`,
+        };
+      }
+
+      if (!existsSync(dirPath)) {
+        return {
+          content: `Directory not found: ${params.directory_path}`,
+        };
+      }
+
+      // Check if it's actually a directory
+      const dirStats = await stat(dirPath);
+      if (!dirStats.isDirectory()) {
+        return {
+          content: `Cannot delete: ${params.directory_path} is not a directory`,
+        };
+      }
+
+      // Additional safety check: Prevent deletion of critical directories
+      const dirName = path.basename(dirPath);
+      const criticalDirs = [
+        "node_modules",
+        ".git",
+        "src",
+        ".pretty-cli",
+      ];
+      
+      // Also prevent deletion of the working directory itself
+      if (dirPath === this.workingDir) {
+        return {
+          content: `Safety error: Cannot delete the project root directory`,
+        };
+      }
+      
+      if (criticalDirs.includes(dirName)) {
+        return {
+          content: `Safety error: Cannot delete critical directory: ${dirName}. This could break your project.`,
+        };
+      }
+
+      // Use Node.js fs.rm with recursive option for directories
+      await rm(dirPath, { recursive: true, force });
+      
+      return {
+        content: `Directory deleted successfully: ${params.directory_path}`,
+      };
+    } catch (error: any) {
+      return {
+        content: `Error deleting directory: ${error.message || error}`,
       };
     }
   }
@@ -910,7 +1234,13 @@ export class ToolsService {
     toolCallId?: string;
   }): Promise<ToolResult> {
     try {
-      const filePath = path.resolve(this.workingDir, params.file_path);
+      // Security check: Validate path is within working directory
+      const filePath = this.getSafePath(params.file_path);
+      if (!filePath) {
+        return {
+          content: `Security error: Path outside working directory not allowed`,
+        };
+      }
 
       if (!existsSync(filePath)) {
         return {
@@ -925,15 +1255,16 @@ export class ToolsService {
 
       // If search text is provided, use text-based replacement
       if (params.search && params.search.trim()) {
-        // Check if the search text exists in the file
-        if (!content.includes(params.search)) {
+        const { normalizedSearch, exactMatch } = this.normalizeSearchText(params.search, content);
+        
+        if (!exactMatch) {
           return {
-            content: `Search text not found in file: "${params.search}". File content:\n\n${content}`,
+            content: `Search text not found in file: "${params.search}". ${normalizedSearch !== params.search ? `Tried normalized: "${normalizedSearch}". ` : ''}File content:\n\n${content}`,
           };
         }
 
-        // Replace the search text with the new content
-        newContent = content.replace(params.search, params.replace);
+        // Replace using the normalized search text
+        newContent = content.replace(normalizedSearch, params.replace);
       } 
       // If line numbers are provided, use line-based replacement
       else if (params.first_replaced_line && params.last_replaced_line) {
