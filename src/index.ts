@@ -203,7 +203,7 @@ class PrettyCLI {
       if (useStreaming) {
         process.stdout.write("\n");
         process.stdout.write(chalk.green("🤖 Assistant (streaming):\n"));
-        const result = await this.ai!.streamResponse(
+        const result = await this.ai!.generateResponse(
           message,
           contextFiles,
           (token) => { process.stdout.write(token); }

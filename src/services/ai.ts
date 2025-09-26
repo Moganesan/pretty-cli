@@ -3,15 +3,14 @@ import { ErrorUtils } from "../utils/errors.js";
 import { SystemPrompt } from "./prompts/prompts.js";
 import { tools } from "./prompts/tools.js";
 import { createChatModel, Provider, buildLangChainTools } from "./llm.js";
-import { createToolCallingAgent, AgentExecutor } from "langchain/agents";
+import { StateGraph, START, END, Annotation, MemorySaver } from "@langchain/langgraph";
+import { HumanMessage, SystemMessage, ToolMessage } from "@langchain/core/messages";
+import { Runnable } from "@langchain/core/runnables";
 import { ToolsService } from "./tools.js";
 import { writeFile, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "path";
 import fetch from "node-fetch";
-// removed duplicate import and unused ChatPromptTemplate
-import { ChatPromptTemplate, MessagesPlaceholder } from "@langchain/core/prompts";
-
 export interface TokenUsage {
   inputTokens: number;
   outputTokens: number;
@@ -69,7 +68,7 @@ export class AIService {
       const llmResponseData = {
         projectId,
         userId,
-        response: response.content,
+        response: this.extractContentText(response.content),
         model: this.provider['model'] || 'unknown',
         inputTokens,
         outputTokens,
@@ -108,7 +107,7 @@ export class AIService {
         model: this.provider['model'] || 'unknown',
         systemPromptSent,
         response: {
-          content: response.content,
+          content: this.extractContentText(response.content),
           usage: response.usage,
           toolCalls: response.toolCalls,
         },
@@ -146,29 +145,8 @@ export class AIService {
     return "COMPLETION";
   }
 
-  async generateResponse(userMessage: string, contextFiles: ContextFile[] = []): Promise<{ content: string; usage: TokenUsage }> {
-    try {
-      this.loadAgentPromptAndTools();
-      const systemPrompt = this.buildSystemPrompt(contextFiles);
-      const toolsService = new ToolsService(process.cwd());
-
-      const { content } = await this.runAgent(userMessage, systemPrompt, toolsService);
-      const response: AIResponse = {
-        content,
-        usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
-        toolCalls: [],
-      };
-      await this.logResponse(response, "Conversation step", [], true);
-
-      return { content: response.content, usage: response.usage };
-    } catch (error) {
-      console.error("AI Service Error:", error);
-      throw ErrorUtils.handleAPIError(error, "AI");
-    }
-  }
-
-  async streamResponse(
-    userMessage: string,
+  async generateResponse(
+    userMessage: string, 
     contextFiles: ContextFile[] = [],
     onToken?: (token: string) => void
   ): Promise<{ content: string; usage: TokenUsage }> {
@@ -183,267 +161,30 @@ export class AIService {
         usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
         toolCalls: [],
       };
-      await this.logResponse(response, 'Streamed conversation step', [], true);
+      await this.logResponse(response, "Response generation", [], true);
 
       return { content: response.content, usage: response.usage };
     } catch (error) {
-      console.error('AI Streaming Error:', error);
-      throw ErrorUtils.handleAPIError(error, 'AI');
+      console.error("AI Service Error:", error);
+      throw ErrorUtils.handleAPIError(error, "AI");
     }
   }
+
 
   private async runAgent(
     userMessage: string,
     systemPrompt: string,
     toolsService: ToolsService,
-    onToken?: (token: string) => void
+    onToken?: ((token: string) => void) | undefined
   ): Promise<{ content: string }> {
-    // Clear previous session events
-    this.sessionEvents = [];
+    this.sessionEvents = []; // Clear previous session events
     
-    const langchainTools = buildLangChainTools(toolsService);
-    const prompt = ChatPromptTemplate.fromMessages([
-      ["system", "{system_prompt}"],
-      new MessagesPlaceholder("chat_history"),
-      ["human", "{input}"],
-      new MessagesPlaceholder("agent_scratchpad"),
-    ]);
-    const agent = await createToolCallingAgent({ llm: this.provider as any, tools: langchainTools as any, prompt });
-    const executor = new AgentExecutor({ 
-      agent, 
-      tools: langchainTools as any,
-      maxIterations: 15, // Allow up to 15 iterations to complete the task
-      earlyStoppingMethod: "force", // Force continue - don't let agent decide to stop early
-      returnIntermediateSteps: true, // Track all intermediate steps for debugging
-      verbose: false // Keep verbose off to avoid tool call parsing issues
-    });
+    const graph = this.buildLangGraph(toolsService);
+    const inputs = this.createGraphInputs(systemPrompt, userMessage);
+    const config = this.createGraphConfig();
 
-    if (onToken && (executor as any).streamEvents) {
-      try {
-        let finalText = '';
-        let finalOutput = '';
-        let executionComplete = false;
-        let toolCallCount = 0;
-        const stream = await (executor as any).streamEvents({ input: userMessage, system_prompt: systemPrompt, chat_history: [] }, { version: 'v1' });
-        
-        for await (const event of stream) {
-          const name = event.event || '';
-          
-          // Capture ALL events for langchain-events.json debugging
-          this.sessionEvents.push({
-            timestamp: new Date().toISOString(),
-            event: name,
-            data: event.data,
-            name: event.name
-          });
-          
-           // DEBUG: Only log meaningful events (not internal chain noise)
-           const meaningfulEvents = [
-             'on_llm_start', 'on_llm_end',
-             'on_tool_start', 'on_tool_end', 
-             'on_agent_finish', 'on_agent_action'
-           ];
-           
-           if (meaningfulEvents.includes(name)) {
-             onToken(`\n🔍 DEBUG: Event '${name}' | Tools so far: ${toolCallCount}\n`);
-           }
-          
-          // Track LLM streaming output - handle multiple provider formats
-          if (name === 'on_llm_stream' || name === 'on_chat_model_stream') {
-            let t = '';
-            
-            // Handle Anthropic Claude format
-            if (event.data?.chunk?.content?.[0]?.text) {
-              t = event.data.chunk.content[0].text;
-            }
-            // Handle Ollama format
-            else if (event.data?.chunk?.text) {
-              t = event.data.chunk.text;
-            }
-            // Handle direct content format
-            else if (event.data?.chunk?.content) {
-              t = typeof event.data.chunk.content === 'string' 
-                ? event.data.chunk.content 
-                : event.data.chunk.content.toString();
-            }
-            // Handle any other text fields
-            else if (typeof event.data?.chunk === 'string') {
-              t = event.data.chunk;
-            }
-            
-            if (t) { 
-              finalText += t; 
-              onToken(t); 
-            }
-          }
-          
-          // Track tool calls
-          if (name === 'on_tool_start') {
-            toolCallCount++;
-            const toolName = event.name || event.data?.name || 'tool';
-            const input = event.data?.input ? JSON.stringify(event.data.input) : '';
-            const msg = `\n\n[using ${toolName}] ${input}\n`;
-            onToken(msg);
-            onToken(`🔍 DEBUG: Event 'on_tool_start' | Tools so far: ${toolCallCount}`);
-          }
-          
-          if (name === 'on_tool_end') {
-            const out = event.data?.output ? String(event.data.output) : '';
-            const msg = `\n[tool result]\n${out}\n\n`;
-            onToken(msg);
-            
-            // Check for tool call failures and don't count them toward completion
-            if (out.includes('Malformed args') || 
-                out.includes('Error:') ||
-                out.includes('Failed:') ||
-                out.includes('Invalid tool call')) {
-              onToken(`🔍 DEBUG: Tool call failed - not counting toward completion\n`);
-              toolCallCount = Math.max(0, toolCallCount - 1);
-            }
-            onToken(`🔍 DEBUG: Event 'on_tool_end' | Tools so far: ${toolCallCount}`);
-          }
-          
-          // Capture final execution results - but be more conservative
-          if (name === 'on_agent_finish') {
-            onToken(`\n🔍 DEBUG: on_agent_finish triggered with ${toolCallCount} tool calls\n`);
-            // Only mark as complete if the output indicates actual completion
-            // Don't just count tool calls - check if agent says it's done
-            const output = event.data?.output || '';
-            const outputLower = output.toLowerCase();
-            const indicatesCompletion = outputLower.includes('successfully') || 
-                                       outputLower.includes('completed') || 
-                                       outputLower.includes('done') ||
-                                       outputLower.includes('added') ||
-                                       outputLower.includes('updated');
-            const stillPlanning = outputLower.includes('let me') || 
-                                 outputLower.includes("i'll") || 
-                                 outputLower.includes('will proceed') ||
-                                 outputLower.includes('make these changes');
-            
-            // With earlyStoppingMethod: "force", be very conservative about completion
-            // Only accept completion if we have strong success indicators AND sufficient tool calls
-            if (indicatesCompletion && !stillPlanning && toolCallCount >= 2) {
-              executionComplete = true;
-              finalOutput = typeof output === 'string' ? output : String(output);
-              onToken(`\n🔍 DEBUG: Accepting completion - agent indicates task is done with ${toolCallCount} tool calls\n`);
-            } else {
-              onToken(`\n🔍 DEBUG: Ignoring premature on_agent_finish - agent still planning (${stillPlanning}), no success indication (${!indicatesCompletion}), or insufficient tool calls (${toolCallCount})\n`);
-            }
-          }
-          
-          // Also check for chain end as backup - but only accept real completion
-          if (name === 'on_chain_end' && event.data?.outputs && !executionComplete) {
-            onToken(`\n🔍 DEBUG: on_chain_end triggered with ${toolCallCount} tool calls\n`);
-            const outputs = event.data.outputs;
-            if (outputs.output) {
-              const output = typeof outputs.output === 'string' ? outputs.output : String(outputs.output);
-              const outputLower = output.toLowerCase();
-              const indicatesCompletion = outputLower.includes('successfully') || 
-                                         outputLower.includes('completed') || 
-                                         outputLower.includes('done') ||
-                                         outputLower.includes('added') ||
-                                         outputLower.includes('updated');
-              const stillPlanning = outputLower.includes('let me') || 
-                                   outputLower.includes("i'll") || 
-                                   outputLower.includes('will proceed') ||
-                                   outputLower.includes('make these changes');
-              
-              // With earlyStoppingMethod: "force", require strong completion indicators
-              if (indicatesCompletion && !stillPlanning && toolCallCount >= 2) {
-                finalOutput = output;
-                executionComplete = true;
-                onToken(`\n🔍 DEBUG: Accepting completion from chain end - task appears done with ${toolCallCount} tool calls\n`);
-              } else {
-                onToken(`\n🔍 DEBUG: Ignoring chain end - agent still working (${stillPlanning}), no success indication (${!indicatesCompletion}), or insufficient tool calls (${toolCallCount})\n`);
-              }
-            }
-          }
-        }
-        
-        // Log execution stats
-        if (toolCallCount > 0) {
-          onToken(`\n📊 Execution completed: ${toolCallCount} tool calls made\n`);
-        }
-        
-        // Ensure we return the complete result
-        const result = finalOutput || finalText;
-        if (!result.trim()) {
-          onToken('\n⚠️ Warning: Empty response received - falling back to regular execution\n');
-          throw new Error('Empty streaming result - falling back');
-        }
-        
-        // Save events to langchain-events.json for debugging
-        const sessionId = `session_${Date.now()}`;
-        await this.saveLangchainEvents(sessionId, onToken);
-        
-        return { content: result };
-        
-      } catch (error) {
-        // Save any captured events from failed streaming attempt
-        if (this.sessionEvents.length > 0) {
-          const sessionId = `session_${Date.now()}`;
-          await this.saveLangchainEvents(sessionId, onToken);
-        }
-        
-        onToken(`\n⚠️ Streaming failed: ${error}\n`);
-        throw error;
-      }
-    }
-
-    // Non-streaming fallback execution
-    const result: any = await executor.invoke({ input: userMessage, system_prompt: systemPrompt, chat_history: [] });
-    
-    // Extract content properly from different provider response formats
-    let content = '';
-    
-    if (typeof result?.output === 'string') {
-      content = result.output;
-    } else if (result?.output?.content) {
-      // Handle Anthropic Claude response format
-      if (Array.isArray(result.output.content) && result.output.content[0]?.text) {
-        content = result.output.content[0].text;
-      } else if (typeof result.output.content === 'string') {
-        content = result.output.content;
-      }
-    } else if (result?.content) {
-      // Handle direct content field
-      if (Array.isArray(result.content) && result.content[0]?.text) {
-        content = result.content[0].text;
-      } else if (typeof result.content === 'string') {
-        content = result.content;
-      }
-    } else if (result?.text) {
-      // Handle direct text field
-      content = result.text;
-    } else if (result?.output) {
-      // Last resort - try to extract any text from the output object
-      const outputStr = JSON.stringify(result.output);
-      const textMatch = outputStr.match(/"text":"([^"]+)"/);
-      if (textMatch) {
-        content = textMatch[1];
-      } else {
-        content = String(result.output);
-      }
-    } else {
-      content = String(result ?? 'No response received');
-    }
-    
-    if (onToken) {
-      onToken(`📁 Fallback execution completed. Content length: ${content.length}\n`);
-    }
-    
-    // For non-streaming execution, at least save a basic event record
-    this.sessionEvents.push({
-      timestamp: new Date().toISOString(),
-      event: 'non_streaming_execution',
-      data: { input: userMessage, output: content },
-      name: 'fallback_execution'
-    });
-    
-    const sessionId = `session_${Date.now()}`;
-    await this.saveLangchainEvents(sessionId, onToken);
-    
-    return { content };
+    // Always use streaming
+    return await this.executeWithStreaming(graph, inputs, config, onToken);
   }
 
   private loadAgentPromptAndTools(): void {
@@ -472,6 +213,289 @@ export class AIService {
       if (onToken) {
         onToken(`⚠️ Failed to save langchain events: ${error}\n`);
       }
+    }
+  }
+
+  // Log raw LLM requests/responses including failed tool calls
+  private async logRawLLM(logEntry: any): Promise<void> {
+    try {
+      const logFilePath = path.join(process.cwd(), "raw-llm-logs.json");
+      let existingLogs = [];
+      
+      if (existsSync(logFilePath)) {
+        try {
+          const existingContent = await readFile(logFilePath, "utf-8");
+          existingLogs = JSON.parse(existingContent);
+        } catch {
+          // ignore parse errors and start fresh
+        }
+      }
+
+      existingLogs.push(logEntry);
+      await writeFile(logFilePath, JSON.stringify(existingLogs, null, 2));
+    } catch (error) {
+      console.error('Failed to log raw LLM data:', error);
+    }
+  }
+
+  // ============ CLEAN REFACTORED METHODS ============
+
+  private buildLangGraph(toolsService: ToolsService) {
+    const langchainTools = buildLangChainTools(toolsService);
+    const modelWithTools = this.provider.bindTools(langchainTools);
+
+    const GraphAnn = Annotation.Root({
+      messages: Annotation<any[]>({ reducer: (a, b) => [...a, ...b], default: () => [] })
+    });
+
+    const workflow = new StateGraph(GraphAnn)
+      .addNode("agent", this.createAgentNode(modelWithTools))
+      .addNode("tools", this.createToolsNode(langchainTools))
+      .addEdge(START, "agent")
+      .addConditionalEdges("agent", this.routeMessage)
+      .addEdge("tools", "agent");
+
+    return workflow.compile({ checkpointer: new MemorySaver() });
+  }
+
+  private createAgentNode(modelWithTools: any) {
+    return async (state: any) => {
+      // Log LLM request
+      this.logRawLLM({
+        timestamp: new Date().toISOString(),
+        type: 'llm_request',
+        messages: state.messages,
+        model: (this.provider as any).model || 'unknown'
+      }).catch(() => {});
+
+      console.log(`🤖 Invoking LLM with streaming...`);
+      
+      // Prepend system prompt to messages
+      const messagesWithSystem = [
+        { role: "system", content: SystemPrompt },
+        ...state.messages
+      ];
+      
+      // Use streaming for real-time token output to user
+      const stream = await modelWithTools.stream(messagesWithSystem);
+      let finalResponse: any = null;
+      
+      // Stream tokens in real-time to user
+      for await (const chunk of stream) {
+        if (chunk.content) {
+          const content = this.extractContentText(chunk.content);
+          // Clean streaming output - just the content without prefix
+          process.stdout.write(content);
+        }
+        finalResponse = chunk;
+      }
+      
+      // Add newline after streaming is complete
+      console.log('');
+      
+      if (finalResponse) {
+        // Handle content for both Anthropic (array) and Ollama (string) formats
+        console.log(`🔧 Tool calls: ${finalResponse.tool_calls?.length || 0}`);
+        if (finalResponse.tool_calls?.length > 0) {
+          finalResponse.tool_calls.forEach((tc: any, i: number) => {
+            console.log(`   ${i + 1}. ${tc.name} (${tc.id})`);
+          });
+        }
+        
+        // Log LLM response
+        this.logRawLLM({
+          timestamp: new Date().toISOString(),
+          type: 'llm_response',
+          response: finalResponse,
+          tool_calls: finalResponse.tool_calls || [],
+          invalid_tool_calls: finalResponse.invalid_tool_calls || []
+        }).catch(() => {});
+
+        return { messages: [finalResponse] };
+      } else {
+        throw new Error('No response received from LLM');
+      }
+    };
+  }
+
+  private createToolsNode(langchainTools: Runnable[]) {
+    return async (state: any) => {
+      const lastMessage = state.messages[state.messages.length - 1];
+      const toolCalls = lastMessage?.tool_calls || [];
+      
+      // Log tool calls
+      this.logRawLLM({
+        timestamp: new Date().toISOString(),
+        type: 'tool_calls',
+        tool_calls: toolCalls,
+        message: lastMessage
+      }).catch(() => {});
+      
+      const results = [];
+      for (const toolCall of toolCalls) {
+        const result = await this.executeToolCall(toolCall, langchainTools);
+        results.push(result);
+      }
+      
+      return { messages: results };
+    };
+  }
+
+  private async executeToolCall(toolCall: { name: string; args: string; id: string }, langchainTools: Runnable[]) {
+    const { name, args, id } = toolCall;
+    
+    // 🚀 CONSOLE LOG LOCATION 2: Individual tool about to execute
+    console.log(`\n⚡ === EXECUTING TOOL: ${name} ===`);
+    console.log(`🔸 Tool ID: ${id}`);
+    console.log(`🔸 Tool Name: ${name}`);
+    console.log(`🔸 Tool Arguments:`);
+    console.log(JSON.stringify(args, null, 4));
+    
+    const tool = langchainTools.find((t: any) => t.name === name);
+    
+    if (!tool) {
+      this.logRawLLM({
+        timestamp: new Date().toISOString(),
+        type: 'tool_error',
+        error: 'Tool not found',
+        tool_name: name,
+        tool_call_id: id,
+        args: args
+      }).catch(() => {});
+      return new ToolMessage({ tool_call_id: id, content: `Tool ${name} not found` });
+    }
+    
+    try {
+      console.log(`🚀 Starting execution of tool: ${name}`);
+      const output = await tool.invoke(args);
+      this.logRawLLM({
+        timestamp: new Date().toISOString(),
+        type: 'tool_success',
+        tool_name: name,
+        tool_call_id: id,
+        args: args,
+        output: String(output)
+      }).catch(() => {});
+      return new ToolMessage({ tool_call_id: id, content: String(output) });
+    } catch (error) {
+      this.logRawLLM({
+        timestamp: new Date().toISOString(),
+        type: 'tool_execution_error',
+        tool_name: name,
+        tool_call_id: id,
+        args: args,
+        error: String(error)
+      }).catch(() => {});
+      return new ToolMessage({ tool_call_id: id, content: `Error: ${String(error)}` });
+    }
+  }
+
+  private routeMessage = (state: any) => {
+    const lastMessage = state.messages[state.messages.length - 1];
+    const toolCalls = lastMessage?.tool_calls || [];
+    
+    console.log(`\n🔀 === ROUTING DECISION ===`);
+    console.log(`📋 Message type: ${lastMessage?.constructor?.name || 'Unknown'}`);
+    console.log(`🔧 Tool calls count: ${toolCalls.length}`);
+    
+    if (toolCalls.length) {
+      console.log(`➡️  ROUTING TO: tools node`);
+      console.log(`🔧 Tools to execute: ${toolCalls.map((tc: any) => tc.name).join(', ')}`);
+      return "tools";
+    } else {
+      console.log(`➡️  ROUTING TO: END (no more tool calls)`);
+      
+      // Handle content display for both providers
+      const contentPreview = this.extractContentText(lastMessage?.content);
+      console.log(`💬 Final message content: ${contentPreview.substring(0, 100)}...`);
+      return END;
+    }
+  };
+
+  private createGraphInputs(systemPrompt: string, userMessage: string) {
+    return {
+      messages: [
+        new SystemMessage(systemPrompt),
+        new HumanMessage(userMessage)
+      ]
+    };
+  }
+
+  private createGraphConfig() {
+    return {
+      streamMode: "values",
+      configurable: { thread_id: `thread_${Date.now()}` },
+      recursionLimit: 50
+    };
+  }
+
+  private async executeWithStreaming(graph: any, inputs: any, config: any, onToken?: (token: string) => void) {
+    try {
+      let finalText = '';
+      
+      // Use LangGraph streaming pattern from documentation
+      console.log(`🌊 Using LangGraph streaming pattern...`);
+      
+      for await (const { messages } of await graph.stream(inputs, {
+        streamMode: "values",
+        ...config
+      })) {
+        const message = messages[messages.length - 1];
+        
+        this.sessionEvents.push({
+          timestamp: new Date().toISOString(),
+          event: "graph_stream",
+          data: { message },
+          name: "StateGraph"
+        });
+        
+        // Handle message content - support both Anthropic and Ollama formats
+        if (message?.content) {
+          const text = this.extractContentText(message.content);
+          finalText += text;
+          if (onToken) {
+            onToken(text);
+          }
+        } else if (message?.tool_calls?.length > 0) {
+          if (onToken) {
+            onToken(`\n🔧 Tool Calls: ${JSON.stringify(message.tool_calls, null, 2)}\n`);
+          }
+        }
+      }
+      
+      await this.saveLangchainEvents(`session_${Date.now()}`, onToken);
+      return { content: finalText };
+      
+    } catch (error) {
+      if (this.sessionEvents.length > 0) {
+        await this.saveLangchainEvents(`session_${Date.now()}`, onToken);
+      }
+      if (onToken) {
+        onToken(`\n⚠️ Graph streaming failed: ${error}\n`);
+      }
+      throw error;
+    }
+  }
+
+
+  // ============ END REFACTORED METHODS ============
+
+  // Helper function to extract content text from different LLM provider formats
+  private extractContentText(content: any): string {
+    if (typeof content === 'string') {
+      return content;
+    } else if (Array.isArray(content) && content.length > 0) {
+      // Anthropic format: content is an array of objects with text property
+      return content.map((c: any) => c.text || c.content || '').join('');
+    } else if (content && typeof content === 'object') {
+      // Handle various object formats (streaming chunks, responses, etc.)
+      if (content.text) return content.text;
+      if (content.content) return this.extractContentText(content.content); // Recursive for nested content
+      if (content.delta) return content.delta; // Some streaming formats use 'delta'
+      if (content.chunk) return this.extractContentText(content.chunk); // Nested chunk handling
+      return JSON.stringify(content);
+    } else {
+      return String(content || '');
     }
   }
 

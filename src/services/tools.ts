@@ -567,13 +567,13 @@ export class ToolsService {
                 // 🎯 SMART PATTERN MATCHING - Handle both glob and path patterns
                 if (params.include_pattern) {
                   if (!this.matchesPattern(relativePath, params.include_pattern, true)) {
-                    continue;
+                  continue;
                   }
                 }
                 
                 if (params.exclude_pattern) {
                   if (this.matchesPattern(relativePath, params.exclude_pattern, false)) {
-                    continue;
+                  continue;
                   }
                 }
 
@@ -1121,7 +1121,7 @@ export class ToolsService {
   }): Promise<ToolResult> {
     try {
       const force = params.force !== false; // Default to true
-      
+
       // Security check: Validate path is within working directory
       const dirPath = this.getSafePath(params.directory_path);
       if (!dirPath) {
