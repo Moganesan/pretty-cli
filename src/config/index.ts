@@ -24,9 +24,11 @@ export class ConfigService {
     }
 
     // Default configuration
+    // Note: For local Ollama models, ensure the model supports tool calling
+    // Using qwen2.5:32b - general model with tool calling support
     const defaultConfig = {
       apiKey: process.env.ANTHROPIC_API_KEY || '',
-      model: process.env.MODEL === 'local' ? 'myaniu/qwen2.5-1m:14b' : 'claude-sonnet-4-20250514',
+      model: process.env.MODEL === 'local' ? 'qwen2.5:32b' : 'claude-sonnet-4-20250514',
       maxTokens: 8000,
       contextPaths: [
         'package.json',
@@ -134,7 +136,7 @@ export class ConfigService {
     this.config.modelProvider = provider;
     // Update model based on provider
     if (provider === 'local') {
-      this.config.model = 'myaniu/qwen2.5-1m:14b';
+      this.config.model = 'qwen2.5:32b';
     } else {
       this.config.model = 'claude-sonnet-4-20250514';
     }
