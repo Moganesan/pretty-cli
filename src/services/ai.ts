@@ -30,13 +30,13 @@ export class AIService {
     model: string,
     maxTokens: number,
     modelProvider: Provider,
-    ollamaUrl?: string
+    openaiApiBase?: string
   ) {
     this.provider = createChatModel({
       provider: modelProvider,
       model,
       apiKey,
-      ollamaUrl,
+      openaiApiBase,
     }) as any;
   }
 
@@ -276,44 +276,71 @@ export class AIService {
         ...state.messages
       ];
       
-      // Use streaming for real-time token output to user
-      const stream = await modelWithTools.stream(messagesWithSystem);
-      let finalResponse: any = null;
+      // For local providers, use direct streaming without tools binding for real-time output
+      const isLocalProvider = (this.provider as any).configuration?.baseURL;
       
-      // Stream tokens in real-time to user
-      for await (const chunk of stream) {
-        if (chunk.content) {
-          const content = this.extractContentText(chunk.content);
-          // Clean streaming output - just the content without prefix
-          process.stdout.write(content);
-        }
-        finalResponse = chunk;
-      }
-      
-      // Add newline after streaming is complete
-      console.log('');
-      
-      if (finalResponse) {
-        // Handle content for both Anthropic (array) and Ollama (string) formats
-        console.log(`🔧 Tool calls: ${finalResponse.tool_calls?.length || 0}`);
-        if (finalResponse.tool_calls?.length > 0) {
-          finalResponse.tool_calls.forEach((tc: any, i: number) => {
-            console.log(`   ${i + 1}. ${tc.name} (${tc.id})`);
-          });
-        }
+      if (isLocalProvider) {
+        // For local providers with tools, use non-streaming to avoid interrupting tool calls
+        // This ensures tool calls are properly parsed by LangChain
+        const response = await modelWithTools.invoke(messagesWithSystem);
         
         // Log LLM response
         this.logRawLLM({
           timestamp: new Date().toISOString(),
           type: 'llm_response',
-          response: finalResponse,
-          tool_calls: finalResponse.tool_calls || [],
-          invalid_tool_calls: finalResponse.invalid_tool_calls || []
+          response: response,
+          tool_calls: response.tool_calls || [],
+          invalid_tool_calls: response.invalid_tool_calls || []
         }).catch(() => {});
 
-        return { messages: [finalResponse] };
+        return { messages: [response] };
       } else {
-        throw new Error('No response received from LLM');
+        // For remote providers, use the original tool-bound streaming
+        const stream = await modelWithTools.stream(messagesWithSystem);
+        let finalResponse: any = null;
+        let accumulatedContent = '';
+        
+        // Stream tokens in real-time to user
+        for await (const chunk of stream) {
+          if (chunk.content) {
+            const content = this.extractContentText(chunk.content);
+            accumulatedContent += content;
+            // Write directly to stdout for real-time streaming
+            process.stdout.write(content);
+          }
+          finalResponse = chunk;
+        }
+        
+        // Add newline after streaming is complete
+        process.stdout.write('\n');
+        
+        if (finalResponse) {
+          // Update the final response with accumulated content
+          if (accumulatedContent && !finalResponse.content) {
+            finalResponse.content = accumulatedContent;
+          }
+          
+          // Handle content for both Anthropic (array) and Ollama (string) formats
+          console.log(`🔧 Tool calls: ${finalResponse.tool_calls?.length || 0}`);
+          if (finalResponse.tool_calls?.length > 0) {
+            finalResponse.tool_calls.forEach((tc: any, i: number) => {
+              console.log(`   ${i + 1}. ${tc.name} (${tc.id})`);
+            });
+          }
+          
+          // Log LLM response
+          this.logRawLLM({
+            timestamp: new Date().toISOString(),
+            type: 'llm_response',
+            response: finalResponse,
+            tool_calls: finalResponse.tool_calls || [],
+            invalid_tool_calls: finalResponse.invalid_tool_calls || []
+          }).catch(() => {});
+
+          return { messages: [finalResponse] };
+        } else {
+          throw new Error('No response received from LLM');
+        }
       }
     };
   }
@@ -436,29 +463,45 @@ export class AIService {
       // Use LangGraph streaming pattern from documentation
       console.log(`🌊 Using LangGraph streaming pattern...`);
       
-      for await (const { messages } of await graph.stream(inputs, {
-        streamMode: "values",
+      // Use "updates" stream mode for real-time streaming
+      for await (const update of await graph.stream(inputs, {
+        streamMode: "updates",
         ...config
       })) {
-        const message = messages[messages.length - 1];
-        
-        this.sessionEvents.push({
-          timestamp: new Date().toISOString(),
-          event: "graph_stream",
-          data: { message },
-          name: "StateGraph"
-        });
-        
-        // Handle message content - support both Anthropic and Ollama formats
-        if (message?.content) {
-          const text = this.extractContentText(message.content);
-          finalText += text;
-          if (onToken) {
-            onToken(text);
+        // Handle different types of updates
+        for (const [nodeName, nodeOutput] of Object.entries(update)) {
+          this.sessionEvents.push({
+            timestamp: new Date().toISOString(),
+            event: "graph_stream_update",
+            node: nodeName,
+            data: nodeOutput,
+            name: "StateGraph"
+          });
+          
+          // Handle agent node output for real-time streaming
+          if (nodeName === "agent" && nodeOutput && (nodeOutput as any).messages) {
+            const messages = (nodeOutput as any).messages;
+            const lastMessage = messages[messages.length - 1];
+            
+            if (lastMessage?.content) {
+              const text = this.extractContentText(lastMessage.content);
+              if (text && onToken) {
+                onToken(text);
+                finalText += text;
+              }
+            }
           }
-        } else if (message?.tool_calls?.length > 0) {
-          if (onToken) {
-            onToken(`\n🔧 Tool Calls: ${JSON.stringify(message.tool_calls, null, 2)}\n`);
+          
+          // Handle tool calls
+          if (nodeName === "tools" && nodeOutput && (nodeOutput as any).messages) {
+            const messages = (nodeOutput as any).messages;
+            const lastMessage = messages[messages.length - 1];
+            
+            if (lastMessage?.tool_calls?.length > 0) {
+              if (onToken) {
+                onToken(`\n🔧 Tool Calls: ${JSON.stringify(lastMessage.tool_calls, null, 2)}\n`);
+              }
+            }
           }
         }
       }
@@ -512,8 +555,6 @@ export class AIService {
     prompt += `- Do not stop after just planning or describing - execute the actual changes\n`;
     prompt += `- If you need to read files, update files, create files, etc. - do ALL of these steps\n`;
     prompt += `- Always provide a final confirmation that shows what was actually changed\n`;
-    
-    prompt += `\n\n## TOOL USAGE:\nUse the provided tools directly when needed to make changes. No special output format is required. You have up to 15 iterations to complete complex tasks.`;
     
     if (contextFiles.length > 0) {
       prompt += `\n\n## PROJECT CONTEXT:\n`;

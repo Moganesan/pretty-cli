@@ -1,5 +1,5 @@
 import { ChatAnthropic } from "@langchain/anthropic";
-import { ChatOllama } from "@langchain/ollama";
+import { ChatOpenAI } from "@langchain/openai";
 import { tool } from "@langchain/core/tools";
 import { ToolsService } from "./tools.js";
 import { tools as prettyToolDefs } from "./prompts/tools.js";
@@ -11,15 +11,19 @@ export function createChatModel(opts: {
   provider: Provider;
   model: string;
   apiKey?: string;
-  ollamaUrl?: string;
+  openaiApiBase?: string;
   temperature?: number;
 }) {
   const temperature = opts.temperature ?? 0.7;
   if (opts.provider === 'local') {
-    return new ChatOllama({
+    return new ChatOpenAI({
+      configuration: {
+        baseURL: opts.openaiApiBase || "http://192.168.31.101:8080/v1",
+        apiKey: "none",
+      },
       model: opts.model,
-      baseUrl: opts.ollamaUrl || 'http://localhost:11434',
       temperature,
+      streaming: true, // Enable streaming for local providers
     });
   }
   return new ChatAnthropic({

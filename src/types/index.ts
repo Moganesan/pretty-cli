@@ -72,7 +72,7 @@ export interface Config {
   dataDirectory: string;
   debug: boolean;
   modelProvider: 'local' | 'remote';
-  ollamaUrl?: string;
+  openaiApiBase?: string;
 }
 
 export interface SessionManager {

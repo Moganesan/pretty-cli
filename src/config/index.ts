@@ -24,11 +24,11 @@ export class ConfigService {
     }
 
     // Default configuration
-    // Note: For local Ollama models, ensure the model supports tool calling
-    // Using qwen2.5:32b - general model with tool calling support
-    const defaultConfig = {
-      apiKey: process.env.ANTHROPIC_API_KEY || '',
-      model: process.env.MODEL === 'local' ? 'qwen2.5:32b' : 'claude-sonnet-4-20250514',
+      // Note: For local OpenAI-compatible models, ensure the model supports tool calling
+      // Using Qwen3-Coder-30B - specialized model for coding tasks
+      const defaultConfig = {
+        apiKey: process.env.ANTHROPIC_API_KEY || '',
+        model: process.env.MODEL === 'local' ? 'unsloth_Qwen3-Coder-30B-A3B-Instruct-GGUF_Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf' : 'claude-sonnet-4-20250514',
       maxTokens: 8000,
       contextPaths: [
         'package.json',
@@ -39,7 +39,7 @@ export class ConfigService {
       dataDirectory: path.join(process.cwd(), '.pretty-cli'),
       debug: false,
       modelProvider: (process.env.MODEL === 'local' ? 'local' : 'remote') as 'local' | 'remote',
-      ollamaUrl: process.env.OLLAMA_URL || 'http://localhost:11434',
+      openaiApiBase: process.env.OPENAI_API_BASE || 'http://192.168.31.101:8080/v1',
     };
 
     return defaultConfig;
@@ -136,19 +136,19 @@ export class ConfigService {
     this.config.modelProvider = provider;
     // Update model based on provider
     if (provider === 'local') {
-      this.config.model = 'qwen2.5:32b';
+      this.config.model = 'unsloth_Qwen3-Coder-30B-A3B-Instruct-GGUF_Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf';
     } else {
       this.config.model = 'claude-sonnet-4-20250514';
     }
     await this.saveConfig();
   }
 
-  getOllamaUrl(): string {
-    return this.config.ollamaUrl || 'http://localhost:11434';
+  getOpenaiApiBase(): string {
+    return this.config.openaiApiBase || 'http://192.168.31.101:8080/v1';
   }
 
-  async setOllamaUrl(url: string): Promise<void> {
-    this.config.ollamaUrl = url;
+  async setOpenaiApiBase(url: string): Promise<void> {
+    this.config.openaiApiBase = url;
     await this.saveConfig();
   }
 

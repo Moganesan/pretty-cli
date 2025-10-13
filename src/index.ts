@@ -36,7 +36,7 @@ class PrettyCLI {
         this.config.getModel(),
         this.config.getMaxTokens(),
         this.config.getModelProvider(),
-        this.config.getOllamaUrl()
+        this.config.getOpenaiApiBase()
       );
     }
   }
@@ -202,15 +202,13 @@ class PrettyCLI {
 
       if (useStreaming) {
         process.stdout.write("\n");
-        process.stdout.write(chalk.green("🤖 Assistant (streaming):\n"));
-        const result = await this.ai!.generateResponse(
-          message,
-          contextFiles,
-          (token) => { process.stdout.write(token); }
-        );
+        process.stdout.write(chalk.green("🤖 Assistant:\n"));
+        // For local providers, we use non-streaming to ensure tool calls work properly
+        const result = await this.ai!.generateResponse(message, contextFiles);
         content = result.content;
         usage = result.usage;
-        process.stdout.write("\n");
+        // Display the response content
+        console.log(content);
       } else {
         const result = await this.ai!.generateResponse(message, contextFiles);
         content = result.content;
@@ -246,7 +244,7 @@ class PrettyCLI {
         { title: "Set Model Provider", value: "modelProvider" },
         { title: "Set Model", value: "model" },
         { title: "Set Max Tokens", value: "maxTokens" },
-        { title: "Set Ollama URL", value: "ollamaUrl" },
+        { title: "Set OpenAI API Base", value: "openaiApiBase" },
         { title: "Add Context Path", value: "addContext" },
         { title: "Remove Context Path", value: "removeContext" },
         { title: "Show Current Config", value: "show" },
@@ -267,8 +265,8 @@ class PrettyCLI {
       case "maxTokens":
         await this.setMaxTokens();
         break;
-      case "ollamaUrl":
-        await this.setOllamaUrl();
+      case "openaiApiBase":
+        await this.setOpenaiApiBase();
         break;
       case "addContext":
         await this.addContextPath();
@@ -343,7 +341,7 @@ class PrettyCLI {
       name: "provider",
       message: "Select model provider:",
       choices: [
-        { title: "Local (Ollama)", value: "local" },
+        { title: "Local (OpenAI-compatible)", value: "local" },
         { title: "Remote (Anthropic)", value: "remote" },
       ],
     });
@@ -354,17 +352,17 @@ class PrettyCLI {
     }
   }
 
-  private async setOllamaUrl(): Promise<void> {
+  private async setOpenaiApiBase(): Promise<void> {
     const response = await prompts({
       type: "text",
       name: "url",
-      message: "Enter Ollama URL:",
-      initial: "http://localhost:11434",
+      message: "Enter OpenAI API Base URL:",
+      initial: "http://192.168.31.101:8080/v1",
     });
 
     if (response.url) {
-      await this.config.setOllamaUrl(response.url);
-      console.log(chalk.green(`✅ Ollama URL set to: ${response.url}`));
+      await this.config.setOpenaiApiBase(response.url);
+      console.log(chalk.green(`✅ OpenAI API Base set to: ${response.url}`));
     }
   }
 
@@ -410,7 +408,7 @@ class PrettyCLI {
     console.log(`Model: ${this.config.getModel()}`);
     console.log(`Max Tokens: ${this.config.getMaxTokens()}`);
     if (this.config.getModelProvider() === 'local') {
-      console.log(`Ollama URL: ${this.config.getOllamaUrl()}`);
+      console.log(`OpenAI API Base: ${this.config.getOpenaiApiBase()}`);
     }
     console.log(
       `Debug Mode: ${this.config.isDebug() ? "✅ Enabled" : "❌ Disabled"}`
